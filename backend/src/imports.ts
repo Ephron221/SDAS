@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import * as XLSX from '@e965/xlsx';
 import { Readable } from 'node:stream';
-import { classify, parseTime, type Window } from './rules';
+import { classify, parseTime, type Window } from './rules.js';
 export type Mapping={code:number;name:number;department:number;arrival:number};
 export type ParsedRow={number:number;code:string;name:string;department:string;raw:string;time:string|null;shift:number|null;status:string;error:string|null};
 async function workbook(data:Buffer,ext:string) {

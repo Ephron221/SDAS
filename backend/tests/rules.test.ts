@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import * as XLS from '@e965/xlsx';
-import { classify, parseTime, safeCell, kigaliDate, defaults } from '../src/rules';
-import { inspect, suggested, parseRows } from '../src/imports';
+import { classify, parseTime, safeCell, kigaliDate, defaults } from '../src/rules.js';
+import { inspect, suggested, parseRows } from '../src/imports.js';
 test('inclusive shift boundaries and outside windows',()=>{
   for(const t of ['06:00:00','09:30:00'])assert.equal(classify(t),'MORNING');
   for(const t of ['16:30:00','17:30:00'])assert.equal(classify(t),'EVENING');

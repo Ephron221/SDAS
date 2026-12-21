@@ -7,10 +7,10 @@ import multer from 'multer';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { randomBytes, createHmac, timingSafeEqual, createHash } from 'node:crypto';
-import { pool, rows, run, transaction, audit, hash, databaseConfigurationErrors, type DB } from './src/db';
-import { kigaliDate, kigaliTime, classify, parseTime, safeCell, type Window } from './src/rules';
-import { inspect, suggested, parseRows, deduplicate } from './src/imports';
-import { saveFile, readStored, deleteStored, restoreStored } from './src/storage';
+import { pool, rows, run, transaction, audit, hash, databaseConfigurationErrors, type DB } from './src/db.js';
+import { kigaliDate, kigaliTime, classify, parseTime, safeCell, type Window } from './src/rules.js';
+import { inspect, suggested, parseRows, deduplicate } from './src/imports.js';
+import { saveFile, readStored, deleteStored, restoreStored } from './src/storage.js';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 
