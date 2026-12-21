@@ -5,12 +5,19 @@ import { createHash } from 'node:crypto';
 import type { PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 dotenv.config({path:resolve(process.cwd(),'../.env')});
 dotenv.config();
-const url = process.env.DATABASE_URL;
-if (!url) throw new Error('DATABASE_URL is required');
-const u = new URL(url);
+const configurationErrors:string[]=[];
+let u:URL|undefined;
+try{
+  const value=process.env.DATABASE_URL;
+  if(!value)configurationErrors.push('DATABASE_URL is missing');
+  else {u=new URL(value);if(!u.hostname||!u.username||!u.pathname||u.pathname==='/')throw new Error();decodeURIComponent(u.username);decodeURIComponent(u.password);decodeURIComponent(u.pathname.slice(1));}
+}catch{u=undefined;configurationErrors.push('DATABASE_URL is invalid; URL-encode special characters in its credentials');}
+export const databaseConfigurationErrors=[...new Set(configurationErrors)];
+// Keep the module loadable so Vercel can return a useful 503 instead of failing
+// the whole Function during import. Requests are blocked until valid settings exist.
 export const pool = mysql.createPool({
-  host:u.hostname, port:Number(u.port||3306), user:decodeURIComponent(u.username),
-  password:decodeURIComponent(u.password), database:decodeURIComponent(u.pathname.slice(1)),
+  host:u?.hostname||'127.0.0.1', port:Number(u?.port||3306), user:u?decodeURIComponent(u.username):'unconfigured',
+  password:u?decodeURIComponent(u.password):'', database:u?decodeURIComponent(u.pathname.slice(1)):'unconfigured',
   ...(process.env.DB_TLS==='true'?{ssl:{rejectUnauthorized:true}}:{}),
   connectionLimit:process.env.VERCEL?5:10, dateStrings:true, timezone:'Z', multipleStatements:false, enableKeepAlive:true
 });

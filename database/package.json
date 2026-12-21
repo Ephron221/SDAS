@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "migrate": "tsx migrate.ts",
-    "migrate:storage": "tsx migrate-storage.ts"
+    "migrate:storage": "tsx migrate-storage.ts",
+    "backfill:imports": "tsx backfill-imports.ts"
   },
   "dependencies": {
     "@vercel/blob": "^3.0.0",

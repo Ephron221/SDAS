@@ -6,8 +6,8 @@ import rateLimit from 'express-rate-limit';
 import multer from 'multer';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
-import { pool, rows, run, transaction, audit, hash, type DB } from './src/db';
+import { randomBytes, createHmac, timingSafeEqual, createHash } from 'node:crypto';
+import { pool, rows, run, transaction, audit, hash, databaseConfigurationErrors, type DB } from './src/db';
 import { kigaliDate, kigaliTime, classify, parseTime, safeCell, type Window } from './src/rules';
 import { inspect, suggested, parseRows, deduplicate } from './src/imports';
 import { saveFile, readStored, deleteStored, restoreStored } from './src/storage';
@@ -17,15 +17,20 @@ import PDFDocument from 'pdfkit';
 const app=express();
 const production=process.env.NODE_ENV==='production';
 const secret=process.env.SESSION_SECRET||'';
-if(secret.length<32) throw new Error('SESSION_SECRET must have at least 32 characters');
-const appUrl=new URL(process.env.APP_URL||'http://localhost:5173');
-const allowedOrigins=new Set([appUrl.origin,...String(process.env.APP_ORIGINS||'').split(',').map(s=>s.trim()).filter(Boolean).map(s=>new URL(s).origin)]);
+const configurationErrors=[...databaseConfigurationErrors];
+if(secret.length<32)configurationErrors.push('SESSION_SECRET must contain at least 32 characters');
+let appUrl:URL;
+try{appUrl=new URL(process.env.APP_URL||'http://localhost:5173');if(production&&!process.env.APP_URL)configurationErrors.push('APP_URL is missing');}
+catch{appUrl=new URL('http://localhost:5173');configurationErrors.push('APP_URL is invalid');}
+const allowedOrigins=new Set([appUrl.origin]);
+for(const value of String(process.env.APP_ORIGINS||'').split(',').map(s=>s.trim()).filter(Boolean))try{allowedOrigins.add(new URL(value).origin)}catch{configurationErrors.push('APP_ORIGINS contains an invalid URL');}
 if(!production && ['localhost','127.0.0.1'].includes(appUrl.hostname)) {
   const localHost=appUrl.hostname==='localhost'?'127.0.0.1':'localhost';
   allowedOrigins.add(new URL(appUrl.origin).origin.replace(appUrl.hostname,localHost));
 }
-if(production && appUrl.protocol!=='https:') throw new Error('Production APP_URL must use HTTPS');
-if(production&&!['strict','lax','none'].includes((process.env.COOKIE_SAME_SITE||'none').toLowerCase())) throw new Error('COOKIE_SAME_SITE must be strict, lax, or none');
+if(production && appUrl.protocol!=='https:')configurationErrors.push('Production APP_URL must use HTTPS');
+if(production&&!['strict','lax','none'].includes((process.env.COOKIE_SAME_SITE||'none').toLowerCase()))configurationErrors.push('COOKIE_SAME_SITE must be strict, lax, or none');
+if(production&&process.env.DB_TLS!=='true')configurationErrors.push('DB_TLS must be true for the production TiDB connection');
 if(process.env.TRUST_PROXY==='true'||process.env.VERCEL) app.set('trust proxy',1);
 app.disable('x-powered-by');
 app.use(helmet({contentSecurityPolicy:production?undefined:false,crossOriginResourcePolicy:{policy:'cross-origin'}}));
@@ -46,6 +51,8 @@ app.use((req,res,next)=>{
   }
   res.setHeader('Cache-Control','no-store'); next();
 });
+app.get('/',(_req,res)=>res.json({service:'SDAS API',health:'/health'}));
+app.get(['/favicon.ico','/favicon.svg'],(_req,res)=>res.status(204).end());
 type User={id:number;full_name:string;username:string;role_id:number;role:string;permissions:string[]};
 type Req=Request & {user?:User};
 class HttpError extends Error { constructor(public status:number,message:string,public code='REQUEST_ERROR'){super(message)} }
@@ -67,6 +74,8 @@ async function auth(req:Req,res:Response,next:NextFunction){
 const permit=(p:string)=>(req:Req,res:Response,next:NextFunction)=>req.user?.permissions.includes(p)?next():res.status(403).json({success:false,message:'Permission required'});
 const actor=(r:Req)=>r.user!.id;
 const id=(s:unknown)=>{const n=Number(s);if(!Number.isSafeInteger(n)||n<1) return fail(400,'Invalid identifier');return n};
+const normalizeEmployeeName=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase();
+const generatedEmployeeCode=(name:string)=>'SDAS-NAME-'+createHash('sha256').update(normalizeEmployeeName(name)).digest('hex').slice(0,24).toUpperCase();
 const dateSchema=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s=>!isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s);
 const dateOf=(v:unknown)=>dateSchema.parse(v||kigaliDate());
 const shiftOf=(v:unknown)=>v==null||v===''||v==='ALL'?null:z.enum(['MORNING','EVENING']).parse(v);
@@ -77,8 +86,9 @@ async function windows(date:string,db:DB=pool):Promise<Window[]> {
 }
 const listeners=new Set<Response>();
 function notify(){for(const r of listeners){try{r.write('event: update\ndata: {}\n\n')}catch{listeners.delete(r)}}}
-app.get('/health',(_q,r)=>r.json({status:'ok'}));
-app.get('/health/ready',route(async(_q,r)=>{await rows(pool,'SELECT version FROM schema_migrations LIMIT 1');r.json({status:'ready'})}));
+app.get('/health',(_q,r)=>r.status(configurationErrors.length?503:200).json({status:configurationErrors.length?'misconfigured':'ok',configurationErrors}));
+app.get('/health/ready',route(async(_q,r)=>{if(configurationErrors.length)return r.status(503).json({status:'misconfigured',configurationErrors});await rows(pool,'SELECT version FROM schema_migrations LIMIT 1');r.json({status:'ready'})}));
+app.use((req,res,next)=>configurationErrors.length&&req.path.startsWith('/api/')?res.status(503).json({success:false,message:'Backend configuration is incomplete',configurationErrors}):next());
 api.post('/auth/login',limiter(12,15*60*1000),route(async(req,res)=>{
   const body=z.object({username:z.string().min(1).max(100),password:z.string().min(1).max(200)}).parse(req.body);
   const [u]=await rows<any>(pool,'SELECT * FROM users WHERE username=? AND is_active=1',[body.username.trim()]);
@@ -179,13 +189,18 @@ api.post('/imports/:id/map',permit('imports.manage'),route(async(req,res)=>{
   if(!parsed.length) return fail(400,'Worksheet has no data rows');
   const employees=await rows<any>(pool,'SELECT id,employee_code,full_name,is_active FROM employees');
   const byCode=new Map(employees.map(e=>[e.employee_code,e]));
-  const normalizeName=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase();
   const byName=new Map<string,any[]>();
-  for(const e of employees){const key=normalizeName(e.full_name);byName.set(key,[...(byName.get(key)||[]),e]);}
-  for(const r of parsed)if(r.status==='NO_ID'){
-    const matches=byName.get(normalizeName(r.name))||[];
-    if(matches.length===1){r.code=matches[0].employee_code;r.status=matches[0].is_active?'ELIGIBLE':'INACTIVE';r.error=matches[0].is_active?null:'Employee is inactive';}
-    else {r.status=matches.length?'AMBIGUOUS_NAME':'UNMATCHED_NAME';r.error=matches.length?'Name matches multiple employee records':'No exact employee name match. Map or add a stable employee ID';}
+  for(const e of employees){const key=normalizeEmployeeName(e.full_name);byName.set(key,[...(byName.get(key)||[]),e]);}
+  for(const r of parsed)if(!r.code&&r.name){
+    const matches=byName.get(normalizeEmployeeName(r.name))||[];
+    if(matches.length===1){
+      r.code=matches[0].employee_code;
+      if(r.status==='NO_ID'){r.status=matches[0].is_active?'ELIGIBLE':'INACTIVE';r.error=matches[0].is_active?null:'Employee is inactive';}
+    } else if(matches.length>1){r.status='AMBIGUOUS_NAME';r.error='Name matches multiple employee records';}
+    else {
+      r.code=generatedEmployeeCode(r.name);
+      if(r.status==='NO_ID'){r.status='ELIGIBLE';r.error=null;}
+    }
   }
   deduplicate(parsed);
   const existing=await rows<any>(pool,'SELECT employee_id,shift_id,arrival_time FROM attendance_records WHERE attendance_date=?',[record.attendance_date]);
@@ -217,10 +232,11 @@ api.post('/imports/:id/confirm',permit('imports.manage'),route(async(req,res)=>{
     if(!b||b.status!=='PREVIEWED') return fail(409,'Preview this import before confirming');
     const [conflicts]=await rows<any>(c,"SELECT COUNT(*) total FROM import_rows WHERE batch_id=? AND validation_status='CONFLICT'",[batch]);
     if(Number(conflicts.total)>0)return fail(409,'Resolve conflicting employee arrival rows before confirming this import');
+    const profiles=await rows<any>(c,"SELECT DISTINCT source_employee_id,source_name,source_department FROM import_rows WHERE batch_id=? AND source_employee_id IS NOT NULL AND TRIM(source_employee_id)<>'' AND source_name IS NOT NULL AND TRIM(source_name)<>''",[batch]);
+    for(let i=0;i<profiles.length;i+=200){const chunk=profiles.slice(i,i+200);await run(c,'INSERT IGNORE INTO employees(employee_code,full_name,department) VALUES '+chunk.map(()=>'(?,?,?)').join(','),chunk.flatMap(r=>[r.source_employee_id,r.source_name,r.source_department||null]));}
     const items=await rows<any>(c,"SELECT * FROM import_rows WHERE batch_id=? AND validation_status='ELIGIBLE' ORDER BY id",[batch]);
     for(let i=0;i<items.length;i+=200){
       const chunk=items.slice(i,i+200);
-      await run(c,'INSERT IGNORE INTO employees(employee_code,full_name,department) VALUES '+chunk.map(()=>'(?,?,?)').join(','),chunk.flatMap(r=>[r.source_employee_id,r.source_name,r.source_department||null]));
       const found=await rows<any>(c,'SELECT id,employee_code,is_active FROM employees WHERE employee_code IN ('+chunk.map(()=>'?').join(',')+')',chunk.map(r=>r.source_employee_id));
       const byCode=new Map(found.map(e=>[e.employee_code,e]));
       const eligible=chunk.filter(r=>(byCode.get(r.source_employee_id) as any)?.is_active);
@@ -239,11 +255,12 @@ api.post('/imports/confirm-multiple',permit('imports.manage'),route(async(req,re
     if(batches.length!==ids.length||batches.some(b=>b.status!=='PREVIEWED'))return fail(409,'Preview every selected file before confirming');
     const [conflicts]=await c.execute<any[]>(`SELECT COUNT(*) total FROM import_rows WHERE batch_id IN (${ids.map(()=>'?').join(',')}) AND validation_status='CONFLICT'`,ids);
     if(Number(conflicts[0].total)>0)return fail(409,'Resolve conflicting employee arrival rows before confirming all files');
+    const [profiles]=await c.execute<any[]>(`SELECT DISTINCT source_employee_id,source_name,source_department FROM import_rows WHERE batch_id IN (${ids.map(()=>'?').join(',')}) AND source_employee_id IS NOT NULL AND TRIM(source_employee_id)<>'' AND source_name IS NOT NULL AND TRIM(source_name)<>''`,ids);
+    for(let i=0;i<profiles.length;i+=200){const chunk=profiles.slice(i,i+200);await c.execute('INSERT IGNORE INTO employees(employee_code,full_name,department) VALUES '+chunk.map(()=>'(?,?,?)').join(','),chunk.flatMap(r=>[r.source_employee_id,r.source_name,r.source_department||null]));}
     const [items]=await c.execute<any[]>(`SELECT ir.*,ib.attendance_date FROM import_rows ir JOIN import_batches ib ON ib.id=ir.batch_id WHERE ir.batch_id IN (${ids.map(()=>'?').join(',')}) AND ir.validation_status='ELIGIBLE' ORDER BY ir.id`,ids);
     const byCode=new Map<string,any>();
     for(let i=0;i<items.length;i+=100){
       const chunk=items.slice(i,i+100);
-      await c.execute('INSERT IGNORE INTO employees(employee_code,full_name,department) VALUES '+chunk.map(()=>'(?,?,?)').join(','),chunk.flatMap(r=>[r.source_employee_id,r.source_name,r.source_department||null]));
       const [found]=await c.execute<any[]>('SELECT id,employee_code,is_active FROM employees WHERE employee_code IN ('+chunk.map(()=>'?').join(',')+')',chunk.map(r=>r.source_employee_id));
       for(const e of found)byCode.set(e.employee_code,e);
     }

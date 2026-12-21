@@ -44,6 +44,14 @@ function value(v:ExcelJS.CellValue):string|number|Date {
   if(typeof v==='object'&&'richText' in v)return v.richText.map(x=>x.text).join('');
   return '';
 }
+function parseArrival(value:unknown):string|null {
+  const direct=parseTime(value);if(direct)return direct;
+  if(typeof value!=='string')return null;
+  const parts=value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+  if(parts.length<2)return null;
+  const times=parts.map(parseTime);
+  return times.every(t=>t&&t===times[0])?times[0]:null;
+}
 export async function inspect(data:Buffer,ext:string) {
   const loaded=await workbook(data,ext);
   if(loaded.kind==='sheetjs') return loaded.book.SheetNames.map(name=>{
@@ -95,7 +103,7 @@ function parseGrid(grid:any[][],header:number,map:Mapping,windows:Window[],base=
     const val=(j:number)=>String(cell(j)).trim().slice(0,255);
     const code=val(map.code),name=val(map.name),department=val(map.department),raw=val(map.arrival);
     if(!code&&!name&&!raw&&!department)continue;
-    const time=parseTime(cell(map.arrival)),shift=time?classify(time,windows):null;
+    const time=parseArrival(cell(map.arrival)),shift=time?classify(time,windows):null;
     let status='ELIGIBLE',error:string|null=null;
     if(!name){status='INVALID';error='Missing employee name';}
     else if(!raw){status='BLANK';error='No arrival time';}

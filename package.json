@@ -8,7 +8,8 @@
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
     "test": "npm test --prefix backend",
     "migrate": "npm run migrate --prefix database",
-    "migrate:storage": "npm run migrate:storage --prefix database"
+    "migrate:storage": "npm run migrate:storage --prefix database",
+    "backfill:imports": "npm run backfill:imports --prefix database"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

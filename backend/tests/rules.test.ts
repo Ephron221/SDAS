@@ -46,6 +46,14 @@ test('legacy XLS upload detection and row parsing',async()=>{
   assert.deepEqual(result.map(r=>r.status),['ELIGIBLE','BLANK','ELIGIBLE']);
   assert.equal(result[2].shift,2);
 });
+test('identical repeated arrival cells are normalized while conflicting values remain invalid',async()=>{
+  const book=new ExcelJS.Workbook(),sheet=book.addWorksheet('Attendance');
+  sheet.addRow(['Employee ID','Name','21']);sheet.addRow(['A1','Alice','08:01\n08:01']);sheet.addRow(['A2','Bob','08:01\n08:02']);
+  const data=Buffer.from(await book.xlsx.writeBuffer()),[meta]=await inspect(data,'xlsx');
+  const result=await parseRows(data,'xlsx',meta.name,meta.header,{code:0,name:1,department:-1,arrival:2},defaults);
+  assert.deepEqual(result.map(r=>r.status),['ELIGIBLE','INVALID']);
+  assert.equal(result[0].time,'08:01:00');
+});
 test('rows without employee IDs remain matchable by exact name in import review',async()=>{
   const book=new ExcelJS.Workbook(),sheet=book.addWorksheet('Attendance');
   sheet.addRow(['Name','Arrival Time']);sheet.addRow(['Alice','08:15']);sheet.addRow(['Bob','17:00']);
