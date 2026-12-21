@@ -1,0 +1,890 @@
+EMPLOYEE DAILY ATTENDANCE& MILK COLLECTIONMANAGEMENT SYSTEM
+Complete Functional Requirements, System Design and Development Guide
+
+Frontend: React + TypeScript + Tailwind CSSBackend: Node.js + ExpressDatabase: MySQL
+Version 1.0  |  21 December 2026
+
+Purpose: Replace manual paper attendance signing with a reliable, searchable, real-time digital process linked to existing biometric attendance records.
+
+Document control
+Item
+Description
+Document name
+Employee Daily Attendance & Milk Collection Management System – Specification
+Version
+1.0
+Prepared for
+System planning, implementation, testing and handover
+Primary users
+System administrators, attendance officers, employees and milk collection officers
+Technology
+React, TypeScript, Tailwind CSS, Node.js, Express and MySQL
+Source attendance
+Excel export from the existing face/fingerprint attendance terminal
+Time zone
+Africa/Kigali (Rwanda)
+Status
+Development baseline; confirm organisational policies before production
+
+How to use this document
+Treat this document as the main development reference. Build the system in the phases described, use the business rules consistently in both frontend and backend, and verify every requirement with the acceptance tests. Where an organisational policy is not yet specified, the document identifies a recommended default that an administrator can configure.
+Contents
+1. Project overview and objectives
+2. Scope and user roles
+3. End-to-end workflow
+4. Attendance and shift business rules
+5. Excel import and data processing
+6. Employee sign-in and digital signature
+7. Milk collection verification
+8. Admin dashboard and management functions
+9. Reports, filtering and exports
+10. UI/UX and page requirements
+11. Technical architecture
+12. MySQL database design
+13. Backend API specification
+14. Frontend structure and state management
+15. Security, privacy and auditability
+16. Validation, errors and edge cases
+17. Non-functional requirements
+18. Testing and acceptance criteria
+19. Deployment and operations
+20. Development roadmap
+21. Open decisions and assumptions
+1. Project overview and objectives
+The organisation currently downloads daily attendance records from an existing biometric terminal that supports face and fingerprint recognition. The export is copied using a USB flash drive and opened in Excel. An officer then removes unnecessary columns and blank attendance records, arranges the information into a printable report, prints it, and asks employees to sign on paper before collecting milk. This manual process consumes time, depends on paper and printer availability, and makes it difficult to monitor signatures and collection status.
+The proposed platform imports the Excel export, extracts the required arrival information, prepares morning and evening lists, and gives each employee a simple mobile-friendly page to find their name and sign electronically. Administrators manage imports, corrections, employee records, reports, users and system settings. Changes should appear to connected users in near real time.
+1.1 Main objectives
+Reduce the time required to prepare a daily attendance and milk collection report.
+Remove routine printing and paper-based signature collection.
+Use the biometric arrival time as the source for identifying who attended and which shift applies.
+Allow employees to search for their own name and sign using a phone, tablet, touchscreen PC or mouse.
+Prevent duplicate signatures for the same employee, attendance date and shift.
+Give administrators complete control over imports, corrections, employee records, users, exports and audit history.
+Show live progress: eligible employees, signed employees, pending signatures and milk collection confirmations.
+Keep reliable historical records and make reports easy to filter, download and print when a hard copy is still required.
+1.2 Success measures
+Measure
+Target / definition
+Preparation time
+A valid daily report can be imported and reviewed in a few minutes.
+Import accuracy
+Every imported row is traceable to the source file and import batch.
+Signature integrity
+One accepted signature per employee, date and shift unless an authorised correction is recorded.
+Live visibility
+A newly saved signature becomes visible to other connected screens promptly.
+Paper reduction
+Digital signing is the normal workflow; printing remains an optional export.
+Recoverability
+Database and uploaded source files can be backed up and restored.
+
+2. Scope and user roles
+2.1 In scope
+Excel upload, preview, validation, import history and safe re-import handling.
+Extraction of Employee ID, Name, Department and the column labelled 21 (Arrival Time).
+Filtering out rows where Arrival Time is blank for the employee signing list.
+Morning/evening shift classification based on configurable time windows.
+Employee name search, identity confirmation and digital signature capture.
+Admin CRUD for employees, users, attendance records, signatures, shifts and settings.
+Live dashboard, filters, attendance status, milk collection status, exports and audit logs.
+Responsive operation on smartphones, tablets and desktop computers.
+2.2 Out of scope unless added later
+Replacing or directly connecting to the biometric terminal. The first version uses its Excel export.
+Changing the biometric device's face/fingerprint templates or enrolment.
+Payroll calculation, salary processing or automatic disciplinary decisions.
+Automatic proof that the person signing is the same person whose name was selected. A name search alone is not strong identity verification.
+Automatic stock accounting for milk unless the organisation later requests inventory and quantity management.
+2.3 User roles and permissions
+Role
+Main permissions
+Super Administrator
+All system settings, administrator accounts, role permissions, employee master data, imports, corrections, reports, backups and audit records.
+Attendance Administrator / Officer
+Upload and process Excel files, review import warnings, manage daily attendance, correct records with reasons, view signatures and export reports.
+Milk Collection Officer
+View the eligible signed list for the assigned shift, confirm collection, and view collection progress. No access to unrelated administration.
+Employee
+View the public attendance page, select a shift, search and confirm their name, sign once for that shift, and view a confirmation message.
+Read-only Manager
+View dashboards and reports and export permitted information without changing records.
+
+Use role-based access control (RBAC). The employee page can be accessed through a shared URL, but the system must not expose private employee information or administrative controls. Consider an employee PIN, QR code, badge number or officer-assisted identity check if names are not sufficiently unique.
+2.4 Identity and duplicate names
+Employee ID must be retained internally even if it is not displayed in the employee-facing table. Names are not guaranteed to be unique. If two employees share a name, the employee must be asked to confirm a safe secondary identifier (for example department or masked employee number), or an authorised officer must select the correct record. Never merge two employees solely because their names match.
+3. End-to-end workflow
+3.1 Daily process
+Attendance officer exports the day's records from the biometric terminal to Excel using the USB drive.
+Officer signs into the web platform and selects the attendance date. The default is today's date in Africa/Kigali.
+Officer uploads the Excel file. The system detects the worksheet and maps the expected columns.
+The system previews the rows, reports missing columns, invalid times, duplicate IDs and blank arrival values.
+Officer reviews the summary and confirms import. The original file and raw import data are retained for traceability.
+The system creates eligible attendance entries and assigns the morning or evening shift based on arrival time.
+Employees open the shared attendance URL on their own devices or a shared kiosk.
+Employee selects the correct shift, searches their name, confirms their identity and signs in the signature area.
+The system saves the signature with date, shift, time and audit metadata, then immediately updates the live list.
+After signing, employee proceeds to the milk collection point. The milk officer can mark collection as completed if that control is enabled.
+Officer monitors outstanding signatures and exports the daily report or shift-specific report when needed.
+3.2 Suggested status flow
+IMPORTED  ->  ELIGIBLE / PRESENT  ->  SIGNED  ->  MILK COLLECTED       \->  EXCLUDED / NEEDS REVIEWSignature status: PENDING | SIGNED | VOIDED (admin correction only)Collection status: NOT RECORDED | COLLECTED | NOT COLLECTED / EXCEPTION
+
+Do not treat a signature as automatic proof that milk was collected. Keep signature and collection verification as separate events so the report can distinguish attendance acknowledgement from actual distribution.
+4. Attendance and shift business rules
+4.1 Input columns
+Excel column
+Purpose
+Handling
+Employee ID
+Stable employee identity
+Required for matching and duplicate detection; keep in database.
+Name
+Employee's full name
+Required; displayed to employees and in reports.
+Department
+Employee department
+Optional for the daily form, useful for disambiguation and filters.
+21 (Arrival Time)
+Arrival time from biometric export
+Required to qualify for the employee signing list; blank values are excluded.
+
+The Excel heading may literally be '21'. The import mapping screen should allow an administrator to map the actual heading to the logical field Arrival Time if the terminal's export format changes.
+4.2 Shift windows
+Shift
+Start
+End
+Default eligibility
+Morning
+06:00
+09:30
+Arrival time from 06:00 inclusive to 09:30 inclusive.
+Evening
+16:30
+17:30
+Arrival time from 16:30 inclusive to 17:30 inclusive.
+
+Recommended interpretation: include both endpoints. Store time values in a consistent 24-hour format and apply the Africa/Kigali time zone to all date/time display and business rules. Confirm whether the terminal exports local time or UTC before production.
+4.3 Classification algorithm
+1. Read Employee ID, Name, Department and Arrival Time (column 21).2. Trim text and normalise the arrival-time value.3. If Arrival Time is empty, null or whitespace: exclude from signable list.4. If time is invalid: mark row NEEDS REVIEW; do not guess a shift.5. If 06:00 <= time <= 09:30: assign MORNING.6. Else if 16:30 <= time <= 17:30: assign EVENING.7. Else: mark OUTSIDE_SHIFT_WINDOW for admin review.8. Enforce unique attendance entry per employee + date + shift.
+
+If a person has more than one biometric punch in the export, the first valid arrival punch should normally be used, but only if the file format clearly identifies multiple punches and the organisation confirms this rule. If the export already provides one arrival time per employee, use that value. Never silently choose between conflicting records.
+4.4 Attendance day and absent day
+The requested report columns include Attendance day and Absent day. For a daily report, Attendance day should display the attendance date for eligible records. Absent day should normally be blank or shown as '—' for a present employee. Employees with blank arrival time should not appear in the employee signing list; administrators may have a separate 'Not present / no arrival record' view if the organisation needs an absence list. Do not label someone absent solely because the file is missing a row unless the employee roster is complete and the organisation confirms that interpretation.
+4.5 Re-import and duplicate policy
+Identify each batch using a unique import ID, file checksum and upload timestamp.
+Warn if the same file has already been imported for the same attendance date.
+Use Employee ID + attendance date + shift as the logical uniqueness key.
+Do not overwrite a saved signature when an administrator re-imports the same day's file.
+If arrival time changes after signing, retain the original value in the audit trail and require an authorised correction with a reason.
+Provide a preview of new, unchanged, changed, duplicate and rejected rows before final confirmation.
+5. Excel import and data processing
+5.1 Upload interface
+Provide a drag-and-drop upload area and a Browse File button. Accept .xlsx and .xls if the chosen parser supports both; optionally support .csv. Display accepted formats, maximum file size and a clear error if the file is unsupported. The upload page should include attendance date, detected file name, worksheet selector, column mapping and an import preview.
+5.2 Required import preview
+Preview metric
+Meaning
+Total rows
+All non-header rows read from the selected worksheet.
+Valid arrival rows
+Rows with a valid arrival time.
+Morning eligible
+Rows within 06:00–09:30.
+Evening eligible
+Rows within 16:30–17:30.
+Blank arrival rows
+Rows excluded from employee sign-in.
+Outside-window rows
+Valid times outside both shift windows.
+Duplicate employee rows
+Rows with repeated Employee ID or conflicting entries.
+Invalid rows
+Rows missing required identity data or containing unreadable time values.
+
+5.3 Import validation
+Confirm the workbook opens and contains a worksheet with data.
+Detect header row and map Employee ID, Name, Department and Arrival Time.
+Reject or flag rows with no Employee ID or no Name.
+Accept Excel time serials, time strings and date-time values, normalising them to HH:mm:ss.
+Reject impossible times and show the original cell value in the error list.
+Trim leading/trailing spaces in names and IDs without changing the original source file.
+Protect against formula injection when exporting spreadsheet files.
+Show a final confirmation with the counts before writing attendance entries.
+5.4 Import result
+After a successful import, show a result summary with links to Morning Attendance, Evening Attendance, Import Details and Exceptions. Keep the original file in protected storage (or store a checksum and controlled archive reference) and record who uploaded it, when, for which date, and whether it was confirmed.
+5.5 Recommended libraries
+Backend Excel parsing: SheetJS (xlsx) or ExcelJS. Validate all parsed values server-side.
+File upload: Multer with file-size limits, MIME/extension checks and generated storage names.
+Do not trust the browser's file validation as the only validation layer.
+6. Employee sign-in and digital signature
+6.1 Employee experience
+Open the public attendance link on a phone, tablet or computer.
+See the organisation name, today's date, current shift availability and short instructions.
+Choose Morning or Evening. If the current time is outside the configured window, show a clear message and do not accept a normal signature unless an authorised exception process is enabled.
+Search by full name using a fast search field. Search should be case-insensitive and ignore extra spaces.
+Select the matching employee and confirm identity. If there are duplicate names, show a safe disambiguation step.
+See a concise summary: employee name, department, arrival time, attendance date and selected shift.
+Sign inside a large signature pad using a finger, stylus or mouse.
+Use Clear to retry and Undo if supported. Use Submit Signature to save.
+After saving, display a success message and disable repeat signing for the same employee/date/shift.
+Provide a clear next step: 'Your attendance signature has been recorded. Please proceed to the milk collection point.'
+6.2 Signature pad requirements
+Use a canvas-based signature component that supports mouse, touch and stylus input.
+Prevent page scrolling while the user is drawing inside the signature pad on touch devices, without blocking normal page scrolling elsewhere.
+Scale the canvas for high-density screens so signatures remain sharp.
+Provide Clear, Undo (optional), Preview and Confirm controls.
+Require a minimum meaningful stroke/length so an accidental tap is not saved as a signature.
+Store the signature as an image (PNG or SVG after sanitisation) or encoded data in object storage; store a secure reference in MySQL rather than large image blobs where practical.
+Record signature timestamp, attendance ID, employee ID, shift, and the user/session context.
+Do not allow the employee to edit the saved signature. An admin may void it with a reason and audit entry.
+6.3 What the signature means
+The interface should explain that the employee is signing to acknowledge attendance for the selected date and shift and, if the organisation intends, to confirm eligibility to collect milk. The wording must be approved by management. A drawn signature is not by itself strong proof of identity; shared devices and name-only search create impersonation risk. For higher assurance, add a PIN, employee card/QR scan, officer verification or authenticated employee account.
+6.4 Preventing duplicate and concurrent signatures
+The backend must enforce a database uniqueness constraint for one active signature per attendance record. If two devices submit at nearly the same time, only one request should succeed. The second should receive a friendly 'This attendance has already been signed' response. Do not rely only on hiding the button in the frontend.
+6.5 Signature confirmation data
+Field
+Description
+employee_id
+Employee linked to the attendance entry.
+attendance_id
+Specific daily shift attendance entry.
+signature_file_key
+Protected storage reference for the signature image.
+signed_at
+Server-generated timestamp.
+signing_method
+Touch, mouse, stylus or unknown (best-effort client hint).
+status
+Active or voided.
+void_reason / voided_by
+Required when an administrator voids a signature.
+
+7. Milk collection verification
+The main requested process is that an employee signs and then goes to the person responsible to collect milk. To make the process measurable, provide a separate collection confirmation feature. This can be enabled or disabled in system settings.
+7.1 Recommended process
+Employee signs the attendance entry.
+Milk collection officer opens the authorised collection screen for the relevant date and shift.
+Officer searches or scans the employee record and checks that a valid signature exists.
+Officer selects Mark as Collected and, where configured, records quantity or package count.
+The dashboard updates collection status and records who confirmed it and when.
+7.2 Collection statuses and fields
+Field
+Purpose
+collection_status
+NOT_RECORDED, COLLECTED, NOT_COLLECTED or EXCEPTION.
+collected_at
+Server timestamp of confirmation.
+collected_by
+Officer account that confirmed the handover.
+quantity
+Optional quantity, only if management requires it.
+note
+Optional reason for exception or correction.
+
+Do not allow an employee to mark their own milk as collected unless management explicitly approves self-confirmation. A collection correction must be auditable.
+8. Admin dashboard and management functions
+8.1 Dashboard overview
+The dashboard should provide a clear overview for the selected attendance date and shift. Use cards, charts and a live activity panel without overwhelming the user.
+Dashboard card
+Suggested value
+Total eligible
+Number of valid attendance entries in the selected date/shift.
+Signed
+Number with an active digital signature.
+Pending signature
+Eligible entries without an active signature.
+Collection completed
+Number marked as collected.
+Collection pending
+Signed entries not yet marked collected.
+Import exceptions
+Rows requiring administrator review.
+
+8.2 Live attendance table
+The main table should support search, sorting, pagination and filters. Recommended columns:
+Column
+Details
+No
+Sequential display number, recalculated after filtering.
+Name
+Employee full name.
+Arrival Time
+Time parsed from Excel column 21.
+Attendance day
+Attendance date.
+Absent day
+Blank/— for present entries; use only when absence logic is formally defined.
+Signature
+Signed / Pending; show signature preview to authorised roles.
+Milk collection
+Collected / Pending / Exception, if enabled.
+Actions
+View details, correct record, view audit history; role-dependent.
+
+8.3 CRUD management
+Module
+Create
+Read
+Update
+Delete / archive
+Employees
+Add employee
+Search/list/profile
+Name, ID, department, active status
+Prefer deactivate/archive; preserve history.
+Users
+Create account
+View users and roles
+Reset access, change role/status
+Deactivate account; do not erase audit history.
+Attendance
+Manual entry with reason
+View daily and historical records
+Correct date, time, shift with reason
+Void/archive with audit trail.
+Signatures
+Normally created by employee
+View authorised signature
+No direct edit; void and request re-sign if policy allows
+Void only with reason.
+Shifts/settings
+Configure shift windows
+View settings
+Change rules with effective date
+Do not delete settings referenced by history.
+
+8.4 Administrative controls
+Upload a new daily file and review its import history.
+Select attendance date and shift; open Morning, Evening, All, Pending, Signed and Exceptions views.
+Manually add an attendance record only with a mandatory reason and actor identity.
+Correct an employee's arrival time or shift only with a mandatory reason.
+Resolve duplicate or invalid imported rows.
+Void an incorrect signature with a reason and preserve the original audit event.
+Manage employee master data and user permissions.
+Configure shift windows, signature requirements, collection verification and report settings.
+Export filtered data and inspect system audit history.
+9. Reports, filtering and exports
+9.1 Required report formats
+Report
+Contents
+Daily attendance report
+No, Name, Arrival Time, Attendance day, Absent day, Signature status or signature image, and optional milk collection status.
+Morning shift report
+Only eligible morning attendance entries.
+Evening shift report
+Only eligible evening attendance entries.
+Pending signatures
+Eligible employees who have not signed.
+Signed employees
+Employees with an active signature.
+Milk collection report
+Signed employees and their collection status, if enabled.
+Import exceptions
+Blank arrivals, invalid times, duplicates and outside-window entries.
+Audit report
+Administrative changes, signature voids, import events and collection confirmations.
+
+9.2 Filters
+Attendance date: one day or date range.
+Shift: Morning, Evening or All.
+Employee: name, employee ID or department.
+Signature: Signed, Pending or Voided.
+Collection: Collected, Not recorded, Not collected or Exception.
+Arrival time: from/to time range.
+Assignment: employees included in the report versus employees not assigned to the imported report.
+Import batch: select the file/import that created the attendance records.
+The requested filter for employees already assigned to the report or not assigned should be based on the employee master list compared with imported attendance entries. Provide two views: 'In this attendance report' and 'Not in this attendance report'. Explain that 'not in report' does not automatically mean absent unless the uploaded data and roster are complete.
+9.3 Export options
+Excel (.xlsx): preserve column headings, dates, times and filter results.
+PDF: formatted for printing, with organisation name, attendance date, shift, generated timestamp and page numbers.
+CSV: useful for further analysis; escape values safely.
+Signature images: include only for authorised roles and only when necessary; otherwise export a Signed/Pending indicator.
+Exports must respect the filters currently applied. Show the selected date, shift and record count before download. Large exports should be generated on the server and logged.
+9.4 Printable report layout
+The printable report should be clean and compact, with the title 'Employee Attendance and Milk Collection Report', date, shift, and the requested columns: No | Name | Arrival Time | Attendance day | Absent day | Signature. Use landscape orientation if signature cells require more width. The digital view should remain interactive; printing is an optional fallback rather than the main workflow.
+10. UI/UX and page requirements
+10.1 Design principles
+Modern, clean, responsive and easy for employees with limited technical experience.
+Large buttons and readable text on phones and shared kiosks.
+Use clear status labels and icons, but never rely on colour alone.
+Minimise the employee flow: select shift, search name, confirm, sign, submit.
+Keep administrative screens information-rich but organised with navigation and filters.
+Show loading, empty, success and error states consistently.
+Support keyboard navigation and accessible labels.
+10.2 Suggested pages
+Page
+Main elements
+Public attendance home
+Organisation name/logo, date, shift cards, search, instructions and service status.
+Employee search/results
+Search field, matching names, department and safe disambiguation.
+Employee confirmation
+Name, department, arrival time, date and shift; Confirm button.
+Signature page/modal
+Signature canvas, Clear, Undo, Cancel and Submit Signature.
+Success page
+Recorded confirmation, shift/date and instruction to proceed to milk collection.
+Admin login
+Secure authentication, password reset and session expiry.
+Admin dashboard
+KPI cards, attendance progress, charts, recent activity and exceptions.
+Import page
+Upload, date selection, worksheet/column mapping, preview and confirmation.
+Attendance management
+Interactive table, filters, pagination and row actions.
+Employee management
+Employee directory, create/edit/deactivate and import template.
+User & role management
+Accounts, roles, permissions and account status.
+Collection management
+Signed list, search, mark collected and exception notes.
+Reports & exports
+Date/shift filters, report preview and download.
+Audit log
+Who did what, when, target record and reason.
+Settings
+Shift times, organisation details, retention, collection and identity settings.
+
+10.3 Employee screen wireframe
+[Organisation Logo]  Employee Daily AttendanceDate: 21 Dec 2026[ MORNING SHIFT ]     [ EVENING SHIFT ]Search your full name: [________________________]Search results:  [Employee Name]   [Department]   [Select]Confirm your details  Name:             Employee Name  Arrival time:     07:42  Attendance date:  21 Dec 2026  Shift:            MorningPlease sign below:  +------------------------------------------+  |                                          |  |              SIGNATURE PAD               |  |                                          |  +------------------------------------------+  [Clear] [Cancel]                [Submit]After successful submission:  Your signature has been recorded.  Please proceed to the milk collection point.
+
+10.4 Admin dashboard wireframe
+Sidebar: Dashboard | Imports | Attendance | Employees | Collection         Reports | Users & Roles | Audit Logs | SettingsTop bar: Selected date | Shift selector | Admin profile[Eligible] [Signed] [Pending] [Milk collected] [Exceptions][Morning / Evening progress chart]   [Recent activity]Attendance table:No | Name | Arrival | Date | Shift | Signature | Collection | ActionsFilters: Search | Date | Shift | Signature | Department | Export
+
+10.5 Real-time updates
+Use Socket.IO or Server-Sent Events for live updates. When a signature is accepted, the server emits an event containing the attendance ID, date, shift and updated statuses. Connected dashboards update the relevant row and summary counts. The server remains the source of truth: clients should refetch the affected data after reconnecting, and the system must still work correctly if real-time transport is unavailable.
+11. Technical architecture
+11.1 Technology stack
+Layer
+Technology
+Responsibility
+Frontend
+React + TypeScript + Vite
+Pages, forms, tables, routing and interactive employee experience.
+Styling
+Tailwind CSS
+Responsive layout, design system and reusable UI styles.
+Backend
+Node.js + Express + TypeScript
+Authentication, business rules, APIs, validation and real-time events.
+Database
+MySQL
+Employees, attendance, shifts, signatures metadata, users, imports and audit logs.
+Excel parser
+SheetJS or ExcelJS
+Read workbook rows and normalise arrival values.
+Signature UI
+Canvas-based React signature component
+Capture finger, stylus and mouse strokes.
+Real-time
+Socket.IO or Server-Sent Events
+Push updates to connected dashboards.
+File storage
+Protected local/object storage
+Store source workbooks and signature image files.
+Authentication
+Secure cookie session or short-lived access token + refresh strategy
+Protect admin and officer functions.
+
+11.2 High-level architecture
+Employee / Admin Browser (React + TypeScript + Tailwind)                 | HTTPS REST API + WebSocket/SSE                 v         Node.js + Express API          |        |        |          |        |        +--> Excel parser / validation          |        +-----------> Signature & file storage          +--------------------> Authentication / RBAC                 |                 v              MySQLOptional later integration: biometric device API or automated file ingestion.
+
+11.3 Suggested project structure
+attendance-platform/  client/    src/      app/                 # router, providers, app setup      components/          # reusable UI components      features/        attendance/        # employee search, shift, tables        signatures/        # signature pad and confirmation        imports/           # Excel upload and preview        collection/        # milk collection screens        employees/         # employee CRUD        reports/           # filters and exports        admin/             # users, roles and settings      pages/      services/            # API clients      hooks/      types/      utils/  server/    src/      config/      controllers/      routes/      middleware/      services/      repositories/      validators/      jobs/      sockets/      utils/      app.ts      server.ts    migrations/    tests/  docs/  .env.example
+
+11.4 Engineering practices
+Use TypeScript in both frontend and backend.
+Separate route/controller, service and database access layers.
+Validate every request on the server using a schema validation library such as Zod or Joi.
+Use parameterised SQL queries or a reputable ORM/query builder such as Prisma, Drizzle or mysql2 prepared statements.
+Use database migrations; do not manually change production schema without a migration.
+Keep secrets in environment variables and never commit .env files.
+Use a consistent API response format and centralised error middleware.
+Log technical errors without exposing passwords, tokens or full signature data.
+12. MySQL database design
+The schema below is a recommended starting point. Use InnoDB, utf8mb4 and foreign keys. Store timestamps in UTC where practical and convert to Africa/Kigali for display; if the biometric source is local time, preserve the original source value and timezone interpretation.
+12.1 Tables
+Table
+Important columns
+Purpose
+employees
+id, employee_code UNIQUE, full_name, department, is_active, created_at, updated_at
+Employee master record. Employee code is the stable identity.
+users
+id, full_name, username/email UNIQUE, password_hash, role_id, is_active, last_login_at
+Administrative and officer accounts.
+roles
+id, name UNIQUE, description
+Role definitions.
+permissions
+id, code UNIQUE, description
+Individual permissions.
+role_permissions
+role_id, permission_id
+Many-to-many role permission mapping.
+import_batches
+id, attendance_date, original_filename, stored_file_key, file_hash, uploaded_by, status, totals_json, created_at
+Import provenance and summary.
+import_rows
+id, batch_id, row_number, source_employee_id, source_name, source_department, source_arrival_value, parsed_arrival_time, validation_status, error_message
+Raw/normalised row traceability.
+shifts
+id, code UNIQUE, name, start_time, end_time, is_active
+Configurable shift windows.
+attendance_records
+id, employee_id, attendance_date, shift_id, arrival_time, source_batch_id, source_row_id, status, created_at, updated_at
+One employee's attendance entry for one date and shift.
+signatures
+id, attendance_id UNIQUE, file_key, signed_at, signing_method, status, voided_by, voided_at, void_reason
+Digital signature metadata.
+milk_collections
+id, attendance_id UNIQUE, status, quantity, collected_by, collected_at, note
+Collection confirmation, if enabled.
+audit_logs
+id, actor_user_id, action, entity_type, entity_id, before_json, after_json, reason, ip_address, created_at
+Immutable history of important actions.
+system_settings
+setting_key PRIMARY KEY, setting_value, updated_by, updated_at
+Organisation and configurable system settings.
+
+12.2 Key constraints and indexes
+employees.employee_code must be unique and not null where available.
+attendance_records should have UNIQUE(employee_id, attendance_date, shift_id).
+signatures.attendance_id should be unique for the active signature model. If signature history is retained as multiple rows, use a separate active-signature strategy and enforce it transactionally.
+milk_collections.attendance_id should be unique if only one current collection record is allowed.
+Index attendance_records(attendance_date, shift_id), attendance_records(employee_id, attendance_date), employees(full_name), and import_rows(batch_id, validation_status).
+Use foreign keys with deliberate deletion rules. Prefer soft-deactivation over deleting referenced employees or users.
+12.3 Example SQL outline
+CREATE TABLE employees (  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,  employee_code VARCHAR(60) NOT NULL UNIQUE,  full_name VARCHAR(180) NOT NULL,  department VARCHAR(120) NULL,  is_active BOOLEAN NOT NULL DEFAULT TRUE,  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP    ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;CREATE TABLE shifts (  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,  code VARCHAR(30) NOT NULL UNIQUE,  name VARCHAR(80) NOT NULL,  start_time TIME NOT NULL,  end_time TIME NOT NULL,  is_active BOOLEAN NOT NULL DEFAULT TRUE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;CREATE TABLE attendance_records (  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,  employee_id BIGINT UNSIGNED NOT NULL,  attendance_date DATE NOT NULL,  shift_id BIGINT UNSIGNED NOT NULL,  arrival_time TIME NOT NULL,  source_batch_id BIGINT UNSIGNED NULL,  status VARCHAR(30) NOT NULL DEFAULT 'ELIGIBLE',  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP    ON UPDATE CURRENT_TIMESTAMP,  CONSTRAINT fk_att_employee FOREIGN KEY (employee_id)    REFERENCES employees(id),  CONSTRAINT fk_att_shift FOREIGN KEY (shift_id)    REFERENCES shifts(id),  CONSTRAINT uq_employee_day_shift    UNIQUE (employee_id, attendance_date, shift_id),  INDEX idx_att_date_shift (attendance_date, shift_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+This is an outline, not the entire migration. Add the remaining tables, constraints, indexes, data retention rules and migration tests before deployment.
+13. Backend API specification
+Use a versioned API prefix such as /api/v1. Return JSON consistently. Protect all administrative endpoints with authentication and permission middleware. Public employee endpoints must expose only the minimum data required for the attendance task.
+13.1 Authentication and user management
+Method & endpoint
+Purpose
+Access
+POST /auth/login
+Authenticate admin/officer
+Public rate-limited
+POST /auth/logout
+End session
+Authenticated
+GET /auth/me
+Current account and permissions
+Authenticated
+POST /auth/refresh
+Refresh session/token if used
+Authenticated cookie/token flow
+GET /admin/users
+List users
+users.read
+POST /admin/users
+Create user
+users.create
+PATCH /admin/users/:id
+Update user/role/status
+users.update
+POST /admin/users/:id/reset-password
+Issue reset process
+users.reset
+
+13.2 Excel import
+Method & endpoint
+Purpose
+POST /imports/preview
+Upload workbook, parse and return preview; do not commit attendance yet.
+POST /imports/:id/confirm
+Confirm a validated import and create/update eligible attendance entries.
+GET /imports
+List import batches with filters.
+GET /imports/:id
+View batch summary and row-level errors.
+POST /imports/:id/reprocess
+Reprocess with explicit admin confirmation and duplicate safeguards.
+
+13.3 Attendance and employee-facing endpoints
+Method & endpoint
+Purpose / rules
+GET /public/shifts
+Return active shift labels and opening windows.
+GET /public/attendance?date=&shift=
+Return limited public status/counts, not the full employee directory.
+GET /public/employees/search?q=&date=&shift=
+Search eligible employees only; return minimal identity fields.
+POST /public/attendance/:id/signature
+Submit signature; validate eligibility, shift, duplicate status and payload size.
+GET /admin/attendance
+Filtered and paginated attendance list.
+GET /admin/attendance/:id
+View one record and authorised detail.
+POST /admin/attendance
+Manual attendance creation with mandatory reason and permission.
+PATCH /admin/attendance/:id
+Correct record with mandatory reason and audit log.
+POST /admin/attendance/:id/void-signature
+Void signature with mandatory reason and permission.
+
+13.4 Milk collection and reports
+Method & endpoint
+Purpose
+GET /collection
+List signed employees for selected date/shift.
+POST /collection/:attendanceId/confirm
+Mark collection complete; officer permission required.
+PATCH /collection/:attendanceId
+Correct collection status with reason and audit record.
+GET /reports/daily
+Daily report with filters.
+GET /reports/export.xlsx
+Generate filtered Excel report.
+GET /reports/export.pdf
+Generate print-ready PDF.
+GET /admin/audit-logs
+Search audit events; restricted permission.
+
+13.5 API response examples
+// Successful signature response{  "success": true,  "message": "Signature recorded successfully.",  "data": {    "attendanceId": 482,    "signatureStatus": "SIGNED",    "signedAt": "2026-12-21T07:52:10+02:00"  }}// Duplicate signature response{  "success": false,  "code": "ALREADY_SIGNED",  "message": "This attendance has already been signed."}
+
+Use appropriate HTTP status codes: 200/201 for success, 400 for invalid input, 401 for unauthenticated, 403 for forbidden, 404 for missing records, 409 for duplicate/conflict, 413 for oversized upload, and 500 for unexpected server errors.
+14. Frontend structure and state management
+14.1 Core reusable components
+AppShell, AdminSidebar, Topbar, PageHeader and Breadcrumbs.
+StatCard, StatusBadge, DataTable, Pagination, SearchInput and FilterBar.
+FileDropzone, ColumnMapper, ImportPreview, ImportSummary and ErrorRowsTable.
+ShiftSelector, EmployeeSearch, EmployeeResultCard and EmployeeConfirmation.
+SignaturePad, SignaturePreview, SubmitSignatureDialog and SuccessPanel.
+CollectionStatusButton, CollectionQueue and CollectionConfirmationDialog.
+DateRangePicker, ExportMenu, EmptyState, LoadingSkeleton and ErrorState.
+14.2 TypeScript domain types
+type ShiftCode = "MORNING" | "EVENING";type SignatureStatus = "PENDING" | "SIGNED" | "VOIDED";type CollectionStatus =  | "NOT_RECORDED" | "COLLECTED" | "NOT_COLLECTED" | "EXCEPTION";interface AttendanceRow {  id: number;  employeeId: number;  employeeCode: string;  name: string;  department?: string;  arrivalTime: string;       // HH:mm:ss  attendanceDate: string;    // YYYY-MM-DD  shift: ShiftCode;  signatureStatus: SignatureStatus;  collectionStatus: CollectionStatus;}
+
+14.3 State and data fetching
+Use a consistent server-state library such as TanStack Query for API fetching, caching, invalidation and retries. Keep transient UI state (open modal, selected tab, signature strokes) local to the relevant component. After a signature or collection event, invalidate or update the affected attendance query and dashboard summary. Do not keep a separate unsynchronised copy of attendance data in multiple components.
+14.4 Routing example
+/                         -> Public attendance home/attendance/:shift        -> Employee search and signing/admin/login              -> Admin login/admin                    -> Dashboard/admin/imports            -> Excel import history/admin/imports/new        -> Upload and preview/admin/attendance         -> Attendance management/admin/employees          -> Employee management/admin/collection         -> Milk collection/admin/reports            -> Reports and exports/admin/users              -> User and role management/admin/audit-logs         -> Audit history/admin/settings           -> System settings
+
+15. Security, privacy and auditability
+The platform handles employee identity information and handwritten signature images. Protect both carefully.
+15.1 Minimum security controls
+Use HTTPS in every deployed environment.
+Hash passwords using Argon2id or bcrypt with an appropriate cost; never store plain-text passwords.
+Use secure, HttpOnly, SameSite cookies for sessions where applicable; protect state-changing requests against CSRF.
+Apply role/permission checks on the server for every administrative action.
+Rate-limit login and public search/signature endpoints; add abuse protection for repeated submissions.
+Validate and limit Excel uploads; inspect file type and content, generate safe storage names and store files outside the public web root.
+Validate signature image format and size; do not accept arbitrary executable content.
+Use parameterised database access and escape output to prevent SQL injection and XSS.
+Apply CORS allowlists, security headers and safe error messages.
+Back up MySQL and file storage together; test restoration.
+Restrict signature previews and exports to authorised roles.
+Set automatic session expiry and provide account deactivation.
+15.2 Audit log requirements
+Record all significant administrative actions: file upload/confirmation, row corrections, manual attendance creation, employee changes, user/role changes, signature voids, collection confirmations, exports of sensitive data and settings changes. Include actor, action, target, timestamp, reason and relevant before/after values. Restrict audit log editing/deletion; ordinary administrators should not be able to erase history.
+15.3 Privacy and retention
+Management should approve how long source Excel files, signature images and audit records are retained, who can view them, and how employees are informed about the purpose of signature capture. Collect only necessary information. Do not expose the full employee directory to unauthenticated visitors. Provide a retention and secure deletion policy that preserves records required for organisational accountability and applicable law.
+16. Validation, errors and edge cases
+Scenario
+Expected behaviour
+Workbook has no required columns
+Stop import; show missing fields and allow column remapping.
+Arrival time blank
+Exclude from signable list; count in import summary.
+Invalid arrival time
+Flag for review; do not assign shift automatically.
+Arrival outside both windows
+Place in outside-window exceptions; no normal employee signature.
+Duplicate employee ID in same file
+Flag and require resolution or documented first-valid-arrival policy.
+Duplicate employee names
+Require a secondary identifier or officer assistance.
+Employee signs twice
+Reject second request with already-signed message.
+Two devices submit at once
+Database transaction/unique constraint permits only one active signature.
+Network fails during signature submit
+Show failure and allow safe retry; backend idempotency prevents duplicate records.
+Admin reimports same file
+Warn; do not duplicate attendance or overwrite signatures.
+Admin changes arrival after signature
+Require reason; preserve audit history and review whether signature remains valid.
+Employee inactive in master list
+Do not silently include; show import exception for admin review.
+Shift settings changed
+Apply new rules according to an effective date; do not silently recategorise historical attendance.
+No eligible employees
+Show an empty state and import/shift guidance.
+Collection officer marks wrong employee
+Require confirmation and allow audited correction.
+
+17. Non-functional requirements
+Area
+Requirement
+Performance
+Search results should feel immediate for normal staff lists; paginate large admin tables and index database queries.
+Availability
+Gracefully show service status and preserve data after temporary network interruption.
+Scalability
+Support growth in employees, daily records, imports and signature files.
+Usability
+Employee signing should be achievable in a few clear steps without training.
+Accessibility
+Readable contrast, keyboard support, labels and touch targets suitable for mobile use.
+Compatibility
+Current Chrome, Edge, Firefox and Safari; responsive Android/iOS browsers.
+Maintainability
+Modular code, TypeScript types, tests, migrations and documented environment variables.
+Integrity
+Use transactions for import confirmation, signature submission and collection confirmation.
+Observability
+Centralised server logs, error monitoring and health endpoints.
+Backup
+Automated database and file backups with tested restore procedures.
+
+18. Testing and acceptance criteria
+18.1 Test plan
+Test area
+Example test
+Excel import
+Upload valid .xlsx and confirm the correct employee, name, department and arrival time are extracted.
+Blank filtering
+Rows with empty column 21 do not appear in the public sign-in list.
+Morning boundary
+06:00 and 09:30 are assigned to Morning.
+Evening boundary
+16:30 and 17:30 are assigned to Evening.
+Outside window
+09:31 and 16:29 are flagged outside the configured windows.
+Search
+Employee can find a name using partial text and different letter case.
+Signature
+Mouse, finger and stylus input draw correctly on supported devices.
+Duplicate protection
+A second signature is rejected, including simultaneous submissions.
+Live update
+Admin dashboard reflects a newly saved signature without manual refresh, or refreshes safely after reconnect.
+Permissions
+Employee cannot open admin endpoints; collection officer cannot change user roles.
+Export
+Exported rows match the active date, shift and filters.
+Audit
+Admin corrections and signature voids record actor, timestamp and reason.
+Recovery
+Restore a database and associated files from backup in a test environment.
+
+18.2 Definition of done
+All required pages work on mobile and desktop.
+Excel import supports the agreed terminal export format and clearly reports invalid rows.
+Only eligible records appear in the normal employee signing workflow.
+Morning/evening classification follows the configured inclusive time boundaries.
+Employees can sign with mouse and touch and receive an unambiguous confirmation.
+Duplicate signing is prevented by backend and database controls.
+Admin can manage imports, employees, attendance, users, collection records and settings according to permissions.
+Live dashboard and filters display accurate counts.
+Excel and PDF exports reflect selected filters.
+Security, audit, backup and restore tests pass.
+User acceptance testing is completed with the attendance officer and milk collection responsible person.
+19. Deployment and operations
+19.1 Environment variables
+NODE_ENV=productionPORT=5000APP_URL=https://your-domain.exampleCLIENT_URL=https://your-domain.exampleDATABASE_URL=mysql://USER:PASSWORD@HOST:3306/attendance_dbSESSION_SECRET=replace-with-long-random-secretUPLOAD_DIR=/secure/storage/uploadsSIGNATURE_DIR=/secure/storage/signaturesMAX_UPLOAD_MB=10TIME_ZONE=Africa/Kigali
+
+Use separate development, testing and production databases. Do not use real employee signatures in development unless specifically authorised and protected.
+19.2 Deployment checklist
+Provision hosting for the frontend and backend and a managed or secured MySQL database.
+Configure HTTPS, domain, environment variables, CORS and secure cookies.
+Run database migrations and create the initial super administrator securely.
+Configure protected file storage and access controls.
+Set up backups for MySQL and uploaded files.
+Enable application logs, health checks and monitoring.
+Test employee signing on Android phone, iPhone, touchscreen computer and mouse.
+Train the attendance officer and milk collection officer.
+Run a pilot alongside the paper process, reconcile results, then switch to digital-first operation.
+19.3 Operational health endpoints
+GET /health – application process is running.
+GET /health/ready – database and required dependencies are reachable.
+Monitor failed imports, signature errors, database connection saturation, storage usage and backup success.
+19.4 Offline and connectivity expectations
+The first version should require a network connection to submit a signature because the server must enforce duplicate protection and record the authoritative timestamp. If the connection is lost, retain the unsent drawing temporarily in the browser and show 'Not submitted'; do not show success until the server confirms storage. Offline queueing can be added later with explicit conflict handling.
+20. Development roadmap
+Phase
+Deliverables
+Completion gate
+Phase 1 – Foundation
+Project setup, TypeScript, Tailwind, Express, MySQL, migrations, authentication and RBAC.
+Admin can log in; database and protected routes work.
+Phase 2 – Employee master
+Employee CRUD, import template and search foundation.
+Employees can be managed and identified reliably.
+Phase 3 – Excel import
+Upload, parse, map columns, validate, preview, confirm and import history.
+Sample biometric workbook produces correct eligible rows and exceptions.
+Phase 4 – Shift attendance
+Morning/evening classification, daily tables, filters and status logic.
+Boundary and duplicate tests pass.
+Phase 5 – Digital signatures
+Responsive signature pad, submission, confirmation and duplicate prevention.
+Touch and mouse signing work on target devices.
+Phase 6 – Live dashboard
+Real-time events, KPI cards, pending/signed views and activity feed.
+Multiple connected screens stay synchronised.
+Phase 7 – Milk collection
+Officer queue, collection confirmation and exceptions.
+Collection status is independently tracked and audited.
+Phase 8 – Reports
+Excel/PDF export, filters, printable layout and audit report.
+Exports reconcile with database results.
+Phase 9 – Hardening
+Security, performance, backup/restore, accessibility and user acceptance testing.
+Production checklist approved.
+
+20.1 Recommended first working milestone
+Build a minimum complete workflow before adding advanced analytics: administrator login → upload Excel → preview → confirm → morning/evening lists → employee search → digital signature → live signed/pending counts → export. Once this works reliably with real sample files, add milk collection verification, advanced roles, audit reports and further analytics.
+21. Open decisions and assumptions
+The following points should be confirmed with management before production. The recommended defaults are included so development can proceed without treating assumptions as established policy.
+Question to confirm
+Recommended default
+Is the Excel heading literally '21'?
+Support a configurable mapping to logical Arrival Time.
+Are shift endpoints inclusive?
+Yes: 06:00 and 09:30; 16:30 and 17:30 included.
+What if an arrival is outside the two windows?
+Flag for admin review; do not make it signable automatically.
+Can an employee sign for both shifts on one date?
+Yes, if there is a separate eligible attendance record for each shift.
+What does 'Absent day' mean in a daily report?
+Show — for present records; create a separate absence view only with a complete roster and approved rule.
+How to identify employees with duplicate names?
+Use employee ID internally and department/masked code for disambiguation.
+Does signing prove milk collection?
+No. Keep collection confirmation separate; enable officer confirmation if required.
+Can employees sign without logging in?
+Yes for the simple public flow, but use secondary verification or officer oversight if impersonation risk is unacceptable.
+Should an admin be able to change an arrival time after signing?
+Yes only with a reason, permission and audit entry; define whether re-signing is required.
+How long should signature images be retained?
+Management must approve a retention schedule and access policy.
+Can employees see who has or has not signed?
+Recommended: only show the employee's own status; avoid exposing the full staff list and personal data publicly.
+
+Appendix A – Core business rules summary
+SOURCE: Excel export from existing face/fingerprint terminalFIELDS: Employee ID | Name | Department | 21 (Arrival Time)FILTER:- Blank arrival time => excluded from signable list.- Valid arrival time => classify against configured shift windows.- Invalid/outside-window => exception for administrator review.MORNING: 06:00 through 09:30 inclusiveEVENING: 16:30 through 17:30 inclusiveEMPLOYEE:- Select shift -> search name -> confirm identity -> sign -> submit.- One active signature per employee/date/shift.- Show success only after server confirmation.ADMIN:- Upload/preview/confirm imports.- CRUD and correction with reason.- Monitor live attendance and collection statuses.- Filter, export, inspect import exceptions and audit logs.REPORT:No | Name | Arrival Time | Attendance day | Absent day | SignatureOptional additional field: Milk collection status.
+
+Appendix B – Suggested user-facing messages
+Situation
+Message
+No matching employee
+No matching employee was found for this shift. Check the spelling or contact the attendance officer.
+Duplicate name
+More than one employee has this name. Confirm your department or ask the attendance officer to help.
+Already signed
+Your attendance for this date and shift has already been signed.
+Outside shift
+This arrival time is outside the available attendance window. Please contact the attendance officer.
+Signature missing
+Please draw your signature before submitting.
+Submitting
+Saving your signature. Please wait and do not close this page.
+Success
+Your attendance signature has been recorded. Please proceed to the milk collection point.
+Network error
+Your signature was not confirmed. Check your connection and try again.
+
+Appendix C – Final implementation principle
+The database and backend are the authoritative source of truth. The Excel file provides the initial biometric arrival evidence; the signature records employee acknowledgement; the collection record documents the handover when enabled. These are related but separate facts. Keeping them separate, traceable and auditable is the foundation of a reliable system.

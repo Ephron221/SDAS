@@ -1,0 +1,16 @@
+{
+  "name": "sdas-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install && npm install --prefix frontend && npm install --prefix backend && npm install --prefix database",
+    "dev": "concurrently -k \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
+    "build": "npm run build --prefix backend && npm run build --prefix frontend",
+    "test": "npm test --prefix backend",
+    "migrate": "npm run migrate --prefix database",
+    "migrate:storage": "npm run migrate:storage --prefix database"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
