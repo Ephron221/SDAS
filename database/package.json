@@ -12,8 +12,7 @@
     "@vercel/blob": "^3.0.0",
     "bcryptjs": "^3.0.2",
     "dotenv": "^16.4.7",
-    "mysql2": "^3.14.0",
-    "sdas-workspace": "file:.."
+    "mysql2": "^3.14.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
