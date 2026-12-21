@@ -411,7 +411,8 @@ api.get('/admin/attendance/:id',permit('dashboard.read'),route(async(req,res)=>{
 api.get('/admin/attendance/:id/signature',(req:Req,res,next)=>req.user?.permissions.some(p=>['dashboard.read','reports.read','collection.manage'].includes(p))?next():res.status(403).json({success:false,message:'Permission required'}),route(async(req,res)=>{
   const [s]=await rows<any>(pool,'SELECT file_key FROM signatures WHERE attendance_id=?',[id(req.params.id)]);
   if(!s)return fail(404,'Signature not found');
-  res.type('png').send(await readStored('signatures',s.file_key));
+  try{res.type('png').set('Cache-Control','private, no-store').send(await readStored('signatures',s.file_key))}
+  catch(e:any){if(e?.code==='ENOENT')return fail(404,'The saved signature image is unavailable. The employee can sign again after an administrator allows it.');throw e}
 }));
 api.post('/admin/attendance',permit('attendance.manage'),route(async(req,res)=>{
   const b=z.object({employeeId:z.number().int().positive(),date:dateSchema,shift:z.enum(['MORNING','EVENING']),arrival:z.string(),reason:reasonSchema}).parse(req.body);
@@ -438,12 +439,11 @@ api.patch('/admin/attendance/:id',permit('attendance.manage'),route(async(req,re
 api.post('/admin/attendance/:id/void-signature',permit('attendance.manage'),route(async(req,res)=>{
   const att=id(req.params.id), reason=reasonSchema.parse(req.body.reason);
   await transaction(async c=>{
-    await rows(c,'SELECT id FROM attendance_records WHERE id=? FOR UPDATE',[att]);
-    const [col]=await rows<any>(c,"SELECT id FROM milk_collections WHERE attendance_id=? AND status='COLLECTED'",[att]);
-    if(col)return fail(409,'Correct the collection record before voiding its signature');
+    const [attendance]=await rows<any>(c,'SELECT id FROM attendance_records WHERE id=? FOR UPDATE',[att]);
+    if(!attendance)return fail(404,'Attendance not found');
     const [s]=await rows<any>(c,"SELECT * FROM signatures WHERE attendance_id=? AND status='ACTIVE'",[att]);if(!s)return fail(404,'Active signature not found');
     await run(c,"UPDATE signatures SET status='VOIDED',voided_by=?,voided_at=UTC_TIMESTAMP(),void_reason=? WHERE attendance_id=?",[actor(req),reason,att]);
-    await audit(c,actor(req),'VOID_SIGNATURE','attendance',att,reason,{status:'ACTIVE'},{status:'VOIDED'});
+    await audit(c,actor(req),'ALLOW_RESIGN','attendance',att,reason,{status:'ACTIVE',signatureId:s.id},{status:'VOIDED',collectionPreserved:true});
   });notify();ok(res,null);
 }));
 api.get('/admin/employees',permit('employees.manage'),route(async(req,res)=>{

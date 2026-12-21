@@ -83,8 +83,9 @@ function AttendanceEditor({a,close,done,canViewSignature}:{a:Attendance;close:()
     <label>Date<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label>Shift<Select label="Shift" value={shift} onChange={v=>setShift(v as typeof shift)}><option value="MORNING">Morning</option><option value="EVENING">Evening</option></Select></label>
     <label>Arrival<input type="time" value={arrival} onChange={e=>setArrival(e.target.value)}/></label><label>Status<Select label="Status" value={status} onChange={setStatus}><option value="ELIGIBLE">Eligible</option><option value="ARCHIVED">Archived</option></Select></label></div>
     <label>Reason<input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Required for corrections"/></label>
-    {a.signature_status==='SIGNED'&&canViewSignature&&<><button className="outline" onClick={()=>setPreview(!preview)}>Preview signature</button>{preview&&<img className="signature-preview" src={apiUrl('/admin/attendance/'+a.id+'/signature')} crossOrigin={apiCredentials==='include'?'use-credentials':undefined} alt="Recorded signature"/>}</>}
-    {error&&<Notice error>{error}</Notice>}<div className="actions">{a.signature_status==='SIGNED'&&<button className="outline" disabled={reason.trim().length<3} onClick={()=>save(true)}>Void signature</button>}
+    {a.signature_status==='SIGNED'&&canViewSignature&&<><button className="outline" onClick={()=>setPreview(!preview)}>Preview signature</button>{preview&&<img className="signature-preview" src={apiUrl('/admin/attendance/'+a.id+'/signature')} crossOrigin={apiCredentials==='include'?'use-credentials':undefined} alt="Recorded signature" onError={e=>{e.currentTarget.alt='Signature image unavailable; allow the employee to sign again.'}}/>}</>}
+    {a.signature_status==='SIGNED'&&<Notice>Allowing a new signature keeps the existing milk collection record. The employee can sign again from the employee portal.</Notice>}
+    {error&&<Notice error>{error}</Notice>}<div className="actions">{a.signature_status==='SIGNED'&&<button className="outline" disabled={reason.trim().length<3} onClick={()=>save(true)}>Allow employee to re-sign</button>}
     <button className="primary" disabled={reason.trim().length<3} onClick={()=>save()}>Save correction</button></div></Modal>
 }
 function ManualRecord({close,done}:{close:()=>void;done:()=>void}){
