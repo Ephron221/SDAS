@@ -450,7 +450,11 @@ api.get('/admin/attendance/:id/signature',(req:Req,res,next)=>req.user?.permissi
   const [s]=await rows<any>(pool,'SELECT file_key FROM signatures WHERE attendance_id=?',[id(req.params.id)]);
   if(!s)return fail(404,'Signature not found');
   try{res.type('png').set('Cache-Control','private, no-store').send(await readStored('signatures',s.file_key))}
-  catch(e:any){if(e?.code==='ENOENT')return fail(404,'The saved signature image is unavailable. The employee can sign again after an administrator allows it.');throw e}
+  catch(e:any){
+    if(e?.code==='ENOENT')return fail(404,'The saved signature image is unavailable. The employee can sign again after an administrator allows it.');
+    console.error('Signature image storage read failed',String(e?.code||e?.name||'StorageError'),String(e?.message||''));
+    return fail(503,'Signature storage is unavailable. Check the backend Vercel Blob connection and retry.');
+  }
 }));
 api.post('/admin/attendance',permit('attendance.manage'),route(async(req,res)=>{
   const b=z.object({employeeId:z.number().int().positive(),date:dateSchema,shift:z.enum(['MORNING','EVENING']),arrival:z.string(),reason:reasonSchema}).parse(req.body);
