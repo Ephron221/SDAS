@@ -121,7 +121,13 @@ export function ImportsPage(){
     if(failures.length)setError(failures.join(' · '));
   }
   async function mapAll(){
-    setBusy(true);setError('');
+    setError('');
+    const invalid=drafts.filter(d=>{
+      const headers=Array.isArray(d.sheets?.find(s=>s.name===d.sheet)?.headers)?d.sheets.find(s=>s.name===d.sheet)!.headers:[];
+      return !d.sheet||!Number.isInteger(d.header)||d.header<0||!Number.isInteger(d.mapping?.name)||!Number.isInteger(d.mapping?.arrival)||d.mapping.name<0||d.mapping.arrival<0||d.mapping.name>=headers.length||d.mapping.arrival>=headers.length;
+    });
+    if(invalid.length){setError('Before previewing, choose a worksheet and map both Name and Arrival time for: '+invalid.map(d=>d.fileName).join(', ')+'. Employee ID and Department can stay “Not mapped” if the workbook does not have those columns.');return}
+    setBusy(true);
     const results=await Promise.allSettled(drafts.map(d=>post('/imports/'+d.id+'/map',{sheet:d.sheet,header:d.header,mapping:d.mapping})));
     setDrafts(prev=>prev.map((d,i)=>results[i].status==='fulfilled'?{...d,preview:results[i].value}:d));
     const failed=results.map((r,i)=>r.status==='rejected'?drafts[i].fileName+': '+(r.reason as Error).message:null).filter(Boolean);
@@ -148,7 +154,7 @@ export function ImportsPage(){
           <Upload size={26}/><strong>{files.length?files.map(f=>f.name).join(', '):'Choose or drop workbooks'}</strong><small>Select multiple XLS, XLSX or CSV files · up to 20 files · {maxUploadMb} MB each</small><input multiple type="file" accept=".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={e=>setFiles(Array.from(e.target.files||[]))}/></label>
         <button className="primary" disabled={!files.length||busy}>{busy?'Uploading…':'Upload selected files'} <ArrowRight size={16}/></button></form></section>:
       <section className="panel"><div className="panel-heading"><div><div className="eyebrow">IMPORT REVIEW</div><h2>Review {drafts.length} workbooks</h2></div><Badge value="PREVIEW REQUIRED"/></div>
-        <Notice>All selected files will be confirmed together. Repeated employee and shift rows with the same arrival time are kept once. Conflicting arrival times stop the batch for review.</Notice>
+        <Notice><strong>How to finish:</strong> For each workbook, select the worksheet and map <strong>Name</strong> and <strong>Arrival time</strong>. Then choose <strong>Preview every file</strong>. When all files show <strong>PREVIEWED</strong>, the <strong>Confirm all files</strong> button appears below the previews. Uploading or previewing alone does not add attendance. Employee ID and Department may stay “Not mapped” if absent. Repeated employee and shift rows with the same arrival time are kept once; conflicting arrival times stop confirmation.</Notice>
         {drafts.map((d,index)=>{const current=d.sheets.find(s=>s.name===d.sheet);return <section className="preview-block" key={d.id}><div className="panel-heading"><h3>{d.fileName}</h3><Badge value={d.preview?'PREVIEWED':'UPLOADED'}/></div>
           {d.duplicate&&<Notice error>This file was previously confirmed for this date. Existing matching attendance records will be skipped.</Notice>}
           <div className="form-grid"><label>Worksheet<Select label={'Worksheet '+d.fileName} value={d.sheet} onChange={v=>selectSheet(index,v)}>{d.sheets.map(s=><option key={s.name}>{s.name}</option>)}</Select></label>
@@ -159,8 +165,9 @@ export function ImportsPage(){
           {d.preview&&<><div className="summary-chips">{Object.entries(d.preview.totals).map(([k,v])=><Badge key={k} value={k+' · '+v}/>)}</div>
             <div className="table-scroll"><table><thead><tr><th>Row</th><th>ID</th><th>Name</th><th>Arrival</th><th>Result</th></tr></thead><tbody>{d.preview.rows.map((r:any)=><tr key={r.number}><td>{r.number}</td><td>{r.code}</td><td>{r.name}</td><td>{r.time||r.raw||'—'}</td><td><Badge value={r.status}/><small>{r.error}</small></td></tr>)}</tbody></table></div><p>Showing up to 200 of {d.preview.total} rows.</p></>}
         </section>})}
-        <div className="actions"><button className="outline" disabled={busy} onClick={()=>setDrafts([])}>Cancel all</button><button className="outline" disabled={busy} onClick={mapAll}>Preview every file</button>
-          {allPreviewed&&<button className="primary" disabled={busy} onClick={confirmAll}><Check size={17}/> Confirm all {drafts.length} files</button>}</div>
+        <div className="actions"><button className="outline" disabled={busy} onClick={()=>setDrafts([])}>Cancel all</button><button className="outline" disabled={busy} onClick={mapAll}>{busy?'Previewing…':'Preview every file'}</button>
+          {allPreviewed&&<button className="primary" disabled={busy} onClick={confirmAll}><Check size={17}/> Confirm all {drafts.length} files and import attendance</button>}</div>
+        {allPreviewed&&<Notice>All {drafts.length} workbooks are previewed. Select <strong>Confirm all {drafts.length} files and import attendance</strong> above to save their attendance records.</Notice>}
       </section>}
     <section className="panel table-panel"><div className="panel-heading"><h2>Import history</h2></div>
       {history.isLoading?<Loading/>:history.isError?<QueryError error={history.error}/>:!history.data?.length?<Empty title="No imports yet">Uploaded workbooks will appear here.</Empty>:

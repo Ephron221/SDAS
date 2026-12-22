@@ -196,6 +196,8 @@ api.post('/imports/preview',permit('imports.manage'),upload.single('file'),route
 const mapSchema=z.object({code:z.number().int().min(-1),name:z.number().int().min(-1),department:z.number().int().min(-1),arrival:z.number().int().min(-1)});
 api.post('/imports/:id/map',permit('imports.manage'),route(async(req,res)=>{
   const batch=id(req.params.id), b=z.object({sheet:z.string().min(1).max(255),header:z.number().int().min(0).max(100),mapping:mapSchema}).parse(req.body);
+  if(b.mapping.name<0)return fail(400,'Select the workbook column that contains employee names.');
+  if(b.mapping.arrival<0)return fail(400,'Select the workbook column that contains arrival times.');
   const [record]=await rows<any>(pool,'SELECT * FROM import_batches WHERE id=?',[batch]);
   if(!record||record.status==='CONFIRMED') return fail(409,'Import unavailable for mapping');
   let parsed;try{parsed=await parseRows(await readStored('uploads',record.stored_file_key),record.stored_file_key.split('.').pop(),b.sheet,b.header,b.mapping,await windows(record.attendance_date))}catch(e){return fail(400,(e as Error).message)}
