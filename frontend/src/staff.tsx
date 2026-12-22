@@ -113,8 +113,8 @@ export function ImportsPage(){
     for(const file of files){
       const form=new FormData();form.append('file',file);form.append('date',date);
       try{const x=await api<UploadInfo>('/imports/preview',{method:'POST',body:form});
-        const first=x.sheets[0];if(!first){failures.push(file.name+': no worksheet found');continue}
-        results.push({...x,fileName:file.name,sheet:first.name,header:first.header,mapping:first.mapping});
+        const sheets=Array.isArray(x?.sheets)?x.sheets:[],first=sheets[0];if(!first){failures.push(file.name+': no worksheet found');continue}
+        results.push({...x,sheets,fileName:file.name,sheet:first.name,header:first.header,mapping:first.mapping});
       }catch(err){failures.push(file.name+': '+(err as Error).message)}
     }
     setDrafts(results);setFiles([]);setBusy(false);

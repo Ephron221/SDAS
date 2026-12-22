@@ -181,11 +181,16 @@ api.post('/imports/preview',permit('imports.manage'),upload.single('file'),route
   let sheets;try{sheets=await inspect(b,ext)}catch{ return fail(400,'Cannot read workbook') }
   const digest=hash(b);
   const duplicates=await rows<any>(pool,"SELECT id FROM import_batches WHERE attendance_date=? AND file_hash=? AND status='CONFIRMED'",[date,digest]);
-  const key=await saveFile('uploads',ext,b);
-  const result=await transaction(async c=>{
+  let key:string;
+  try{key=await saveFile('uploads',ext,b)}catch(e:any){
+    console.error('Import workbook storage upload failed',String(e?.code||e?.name||'StorageError'),String(e?.message||''));
+    return fail(503,'Workbook storage is unavailable. Check that Vercel Blob is connected to the backend project, then retry.');
+  }
+  let result:number;
+  try{result=await transaction(async c=>{
     const r=await run(c,"INSERT INTO import_batches(attendance_date,original_filename,stored_file_key,file_hash,uploaded_by,status) VALUES(?,?,?,?,?,'UPLOADED')",[date,req.file!.originalname.slice(0,255),key,digest,actor(req)]);
     await audit(c,actor(req),'UPLOAD','import',r.insertId,null,null,{date,filename:req.file!.originalname});return r.insertId;
-  });
+  })}catch(e){try{await deleteStored('uploads',key)}catch(cleanupError){console.error('Orphaned import workbook cleanup failed',String((cleanupError as Error).message))}throw e;}
   ok(res,{id:result,sheets:sheets.map(s=>({...s,mapping:suggested(s.headers)})),duplicate:!!duplicates.length});
 }));
 const mapSchema=z.object({code:z.number().int().min(-1),name:z.number().int().min(-1),department:z.number().int().min(-1),arrival:z.number().int().min(-1)});
@@ -361,8 +366,16 @@ api.post('/imports/:id/purge',permit('imports.manage'),route(async(req,res)=>{
   if(!target)return fail(404,'Import not found');
   if(typeof target.stored_file_key!=='string'||!target.stored_file_key)return fail(500,'The import has no valid stored workbook key. No records were changed.');
   const fileKey=target.stored_file_key;let backup:Buffer|undefined;
-  try{backup=await readStored('uploads',fileKey)}catch(e:any){if(e.code!=='ENOENT')return fail(500,'The uploaded file could not be prepared for deletion. No import records were changed.')}
-  if(backup)try{await deleteStored('uploads',fileKey)}catch{return fail(500,'The uploaded file could not be removed. No import records were changed.')}
+  try{backup=await readStored('uploads',fileKey)}catch(e:any){
+    if(e.code!=='ENOENT'){
+      console.error('Import purge could not read workbook',String(e?.code||e?.name||'StorageError'),String(e?.message||''));
+      return fail(503,'The uploaded workbook could not be read from storage. Check the backend Vercel Blob connection; no database records were changed.');
+    }
+  }
+  if(backup)try{await deleteStored('uploads',fileKey)}catch(e:any){
+    console.error('Import purge could not delete workbook',String(e?.code||e?.name||'StorageError'),String(e?.message||''));
+    return fail(503,'The uploaded workbook could not be deleted from storage. Check the backend Vercel Blob connection; no database records were changed.');
+  }
   let impact:{attendance:number;signatures:number;collections:number};
   try{impact=await transaction(async c=>{
     const [record]=await rows<any>(c,'SELECT * FROM import_batches WHERE id=? FOR UPDATE',[batch]);
