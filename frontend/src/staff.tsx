@@ -27,7 +27,7 @@ function Heading({eyebrow,title,description,children}:{eyebrow:string;title:stri
   return <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/>{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{children}</div>
 }
 function QueryError({error}:{error:Error}){return <Notice error>{error.message}</Notice>}
-function useAttendance(f:Filters,page=1){return useQuery({queryKey:['attendance',f,page],queryFn:()=>api<{rows:Attendance[];stats:{total:number;signed:number;collected:number};limit:number;page:number}>('/admin/attendance?'+queryString({...f,page:String(page)})),refetchInterval:import.meta.env.VITE_API_BASE_URL?15000:false})}
+function useAttendance(f:Filters,page=1){return useQuery({queryKey:['attendance',f,page],queryFn:()=>api<{rows:Attendance[];stats:{total:number;signed:number;collected:number};limit:number;page:number}>('/admin/attendance?'+queryString({...f,page:String(page)})),refetchInterval:import.meta.env.PROD?15000:false})}
 function ExportButtons({f}:{f:Filters}){
   const [error,setError]=useState('');
   async function download(format:'xlsx'|'pdf'){
@@ -100,7 +100,7 @@ type Sheet={name:string;header:number;headers:string[];mapping:Record<string,num
 type UploadInfo={id:number;sheets:Sheet[];duplicate:boolean};
 type ImportDraft=UploadInfo&{fileName:string;sheet:string;header:number;mapping:Record<string,number>;preview?:any};
 export function ImportsPage(){
-  const qc=useQueryClient(),history=useQuery({queryKey:['imports'],queryFn:()=>api<any[]>('/imports'),refetchInterval:import.meta.env.VITE_API_BASE_URL?30000:false});
+  const qc=useQueryClient(),history=useQuery({queryKey:['imports'],queryFn:()=>api<any[]>('/imports'),refetchInterval:import.meta.env.PROD?30000:false});
   const [date,setDate]=useState(today()),[files,setFiles]=useState<File[]>([]),[drafts,setDrafts]=useState<ImportDraft[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[detail,setDetail]=useState<any>(null),[edit,setEdit]=useState<any>(null),[purge,setPurge]=useState<any>(null),[message,setMessage]=useState('');
   function changeDraft(index:number,patch:Partial<ImportDraft>){setDrafts(prev=>prev.map((d,i)=>i===index?{...d,...patch}:d))}
   function selectSheet(index:number,name:string){
@@ -173,7 +173,7 @@ export function ImportsPage(){
         </div></td></tr>)}</tbody></table></div>}</section>
     {detail&&<Modal title={'Import #'+detail.batch.id} onClose={()=>setDetail(null)}><p>{detail.batch.original_filename} · {detail.batch.attendance_date}</p>
       <div className="summary-chips">{Object.entries(detail.batch.totals_json||{}).map(([k,v])=><Badge key={k} value={k+' · '+v}/>)}</div>
-      <h3>Exceptions</h3>{detail.exceptions.length?detail.exceptions.map((r:any)=><p key={r.id}>Row {r.source_row_number} · {r.source_name} · {r.error_message||r.validation_status}</p>):<p>No exceptions recorded.</p>}
+      <h3>Exceptions</h3>{Array.isArray(detail.exceptions)&&detail.exceptions.length?detail.exceptions.map((r:any)=><p key={r.id}>Row {r.source_row_number} · {r.source_name} · {r.error_message||r.validation_status}</p>):<p>No exceptions recorded.</p>}
       <button className="outline" onClick={async()=>{const reason=window.prompt('Reason for reprocessing');if(!reason)return;try{const x=await post('/imports/'+detail.batch.id+'/reprocess',{reason}) as UploadInfo;const first=x.sheets[0];if(!first)throw new Error('No worksheet was found');setDrafts([{...x,fileName:detail.batch.original_filename,sheet:first.name,header:first.header,mapping:first.mapping}]);setDetail(null);void history.refetch();setMessage('Review the workbook mapping before continuing.')}catch(e){setError((e as Error).message)}}}><RefreshCw size={16}/> Reprocess</button>
     </Modal>}
     {edit&&<ImportEditor item={edit} close={()=>setEdit(null)} done={()=>{setEdit(null);void history.refetch()}}/>}
@@ -223,7 +223,7 @@ function EmployeeEditor({item,close,done}:{item:any;close:()=>void;done:()=>void
 }
 export function CollectionPage({canConfirm=false}:{canConfirm?:boolean}){
   const [f,set]=useFilters(),[selected,setSelected]=useState<Attendance|null>(null),[status,setStatus]=useState('COLLECTED'),[note,setNote]=useState(''),[error,setError]=useState(''),[quantity,setQuantity]=useState(''),[confirming,setConfirming]=useState<number[]>([]);
-  const q=useQuery({queryKey:['collection',f],queryFn:()=>api<Attendance[]>('/collection?'+queryString({...f})),refetchInterval:import.meta.env.VITE_API_BASE_URL?10000:false}),qc=useQueryClient();
+  const q=useQuery({queryKey:['collection',f],queryFn:()=>api<Attendance[]>('/collection?'+queryString({...f})),refetchInterval:import.meta.env.PROD?10000:false}),qc=useQueryClient();
   async function confirmHandover(a:Attendance){if(confirming.includes(a.id))return;setError('');setConfirming(prev=>[...prev,a.id]);try{await post('/collection/'+a.id+'/confirm',{status:'COLLECTED'});}catch(e){setError((e as Error).message)}finally{setConfirming(prev=>prev.filter(id=>id!==a.id));void qc.invalidateQueries({queryKey:['collection']});void qc.invalidateQueries({queryKey:['attendance']});}}
   async function save(){if(!selected)return;try{
     const b={status,note,...(quantity?{quantity:Number(quantity)}:{})};

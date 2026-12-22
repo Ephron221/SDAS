@@ -13,7 +13,8 @@ export function PublicPage(){
   const [drawing,setDrawing]=useState<any>(null),[state,setState]=useState<'search'|'confirm'|'sign'|'done'>('search'),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   useEffect(()=>{const t=setTimeout(()=>setSearch(q.trim()),300);return()=>clearTimeout(t)},[q]);
   const results=useQuery({queryKey:['public-search',shift,search],queryFn:()=>api<Attendance[]>('/public/employees/search?'+new URLSearchParams({q:search,shift})),enabled:search.length>=3&&state==='search'});
-  const win=info.data?.windows.find(w=>w.code===shift);
+  const windows=Array.isArray(info.data?.windows)?info.data.windows:[];
+  const win=windows.find(w=>w.code===shift);
   const open=!!win&&!!info.data&&(info.data.allowLateSigning||info.data.time>=win.start&&info.data.time<=win.end);
   function choose(s:Shift){setShift(s);setSelected(null);setState('search');setError('');setDrawing(null)}
   async function submit(){
@@ -37,7 +38,7 @@ export function PublicPage(){
         {info.isError&&<Notice error>Service unavailable. Please try again.</Notice>}
         {state==='search'&&<>
           <div className="shift-grid">{(['MORNING','EVENING'] as Shift[]).map(s=>{
-            const w=info.data?.windows.find(x=>x.code===s);const Icon=s==='MORNING'?Sun:Moon;
+          const w=windows.find(x=>x.code===s);const Icon=s==='MORNING'?Sun:Moon;
             return <button key={s} className={'shift-card '+(shift===s?'selected':'')} onClick={()=>choose(s)}>
               <span className="shift-icon"><Icon size={26}/></span><span className="shift-copy"><strong>{shiftLabels[s]} shift</strong><small><Clock3 size={14}/> {w? w.start.slice(0,5)+' – '+w.end.slice(0,5):'Loading…'}</small></span><span className="radio">{shift===s&&<span/>}</span>
             </button>})}</div>
@@ -80,12 +81,12 @@ const navItems=[
 ];
 export type Me={id:number;full_name:string;username:string;role_id:number;role:string;permissions:string[]};
 export function AdminShell(){
-  const me=useQuery({queryKey:['me'],queryFn:()=>api<Me>('/auth/me'),retry:false});
+  const me=useQuery({queryKey:['me'],queryFn:()=>api<Me|null>('/auth/me'),retry:false});
   const qc=useQueryClient(),nav=useNavigate(),loc=useLocation();const [menu,setMenu]=useState(false);
   useEffect(()=>{if(!me.data||import.meta.env.VITE_API_BASE_URL)return;const events=new EventSource(apiUrl('/events'));events.addEventListener('update',()=>void qc.invalidateQueries());events.onopen=()=>void qc.invalidateQueries({predicate:q=>q.queryKey[0]!=='me'});return()=>events.close()},[me.data,qc]);
   if(me.isLoading)return <Loading/>;
   if(!me.data)return <Navigate to="/login" replace/>;
-  const user=me.data,allowed=(p:string)=>user.permissions.includes(p);
+  const user=me.data,permissions=Array.isArray(user.permissions)?user.permissions:[],allowed=(p:string)=>permissions.includes(p);
   const current=navItems.find(n=>loc.pathname==='/admin'+(n.path?'/'+n.path:''))?.label||'Dashboard';
   const guarded=(p:string,node:React.ReactNode)=>allowed(p)?node:<Notice error>Permission required.</Notice>;
   return <div className="admin-layout">

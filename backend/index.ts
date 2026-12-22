@@ -103,7 +103,15 @@ api.post('/auth/login',limiter(12,15*60*1000),route(async(req,res)=>{
   res.cookie('sdas_session',token,{httpOnly:true,secure:production,sameSite,maxAge:8*3600000,path:'/'});
   ok(res,{id:u.id,username:u.username});
 }));
-api.get('/auth/me',auth,route((req,res)=>ok(res,req.user)));
+api.get('/auth/me',route(async(req,res)=>{
+  // Missing or expired sessions are a normal signed-out state for the UI.
+  const token=req.cookies.sdas_session;
+  if(typeof token!=='string') return ok(res,null);
+  const [u]=await rows<any>(pool,`SELECT u.id,u.full_name,u.username,u.role_id,r.name role FROM sessions s JOIN users u ON u.id=s.user_id JOIN roles r ON r.id=u.role_id WHERE s.token_hash=? AND s.expires_at>UTC_TIMESTAMP() AND u.is_active=1`,[hash(token)]);
+  if(!u){res.clearCookie('sdas_session',{path:'/'});return ok(res,null);}
+  const perms=await rows<any>(pool,'SELECT p.code FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=?',[u.role_id]);
+  return ok(res,{...u,permissions:perms.map(p=>p.code)});
+}));
 api.post('/auth/logout',auth,route(async(req,res)=>{
   await run(pool,'DELETE FROM sessions WHERE token_hash=?',[hash(req.cookies.sdas_session)]);
   res.clearCookie('sdas_session',{path:'/'});ok(res,null);

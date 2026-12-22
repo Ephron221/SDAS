@@ -1,4 +1,6 @@
-const apiOrigin=(import.meta.env.VITE_API_BASE_URL||'').replace(/\/+$/,'');
+// In production, use the frontend's same-origin Vercel rewrite so session
+// cookies remain first-party. VITE_API_BASE_URL is only for local overrides.
+const apiOrigin=import.meta.env.PROD?'':(import.meta.env.VITE_API_BASE_URL||'').replace(/\/+$/,'');
 export const apiCredentials:RequestCredentials=apiOrigin?'include':'same-origin';
 export const apiUrl=(path:string)=>apiOrigin+'/api/v1'+path;
 export async function api<T=any>(path:string,options:RequestInit={}):Promise<T>{
