@@ -76,7 +76,7 @@ export async function inspect(data:Buffer,ext:string) {
 }
 export function suggested(headers:string[]):Mapping {
   const find=(re:RegExp)=>headers.findIndex(h=>re.test(h.trim()));
-  return {code:find(/^(employee\s*(id|code)|staff\s*id)$/i),name:find(/^(name|full\s*name|employee\s*name)$/i),department:find(/^(department|dept)$/i),arrival:find(/^(21(?:\s*\(arrival\s*time\))?|arrival\s*time|time\s*in|arrival)$/i)};
+  return {code:find(/^(employee\s*(id|code)|staff\s*id|no\.?)$/i),name:find(/^(name|full\s*name|employee\s*name)$/i),department:find(/^(department|dept)$/i),arrival:find(/^(21(?:\s*\(arrival\s*time\))?|arrival\s*time|time\s*in|arrival)$/i)};
 }
 export async function parseRows(data:Buffer,ext:string,sheetName:string,header:number,map:Mapping,windows:Window[]):Promise<ParsedRow[]> {
   const loaded=await workbook(data,ext);
@@ -101,27 +101,29 @@ function parseGrid(grid:any[][],header:number,map:Mapping,windows:Window[],base=
   if(grid.length-header-1>20000)throw new Error('Workbook exceeds 20,000 data rows');
   const n=grid[header]?.length||0;
   if([map.name,map.arrival].some(i=>i<0||i>=n)||map.code>=n)throw new Error('Map Name and Arrival Time, and Employee ID when the file includes it');
-  if(map.code>=0&&/^(no\.?|row|serial(?:\s*no\.?)?|sequence)$/i.test(String(grid[header]?.[map.code+base]??'').trim()))throw new Error('The selected Employee ID column is a row number. Leave Employee ID unmapped and match employees by name, or select the real staff ID column.');
+  const rowNumberCode=map.code>=0&&/^(no\.?|row|serial(?:\s*no\.?)?|sequence)$/i.test(String(grid[header]?.[map.code+base]??'').trim());
   const out:ParsedRow[]=[];
   for(let i=header+1;i<grid.length;i++){
     const r=grid[i]||[],cell=(j:number)=>j<0?'':(Array.isArray(r)?r[j+base]:r[j+1])??'';
     const val=(j:number)=>String(cell(j)).trim().slice(0,255);
-    const code=val(map.code),name=val(map.name),department=val(map.department),raw=val(map.arrival);
-    if(!code&&!name&&!raw&&!department)continue;
+    const sourceCode=val(map.code),code=sourceCode&&rowNumberCode?'SDAS-ROW-'+sourceCode.slice(0,50):sourceCode,name=val(map.name),sourceDepartment=val(map.department),raw=val(map.arrival);
+    if(!sourceCode&&!name&&!raw&&!sourceDepartment)continue;
+    const department=sourceDepartment||'Company';
     const time=parseArrival(cell(map.arrival),windows),shift=time?classify(time,windows):null;
     let status='ELIGIBLE',error:string|null=null;
     if(!name){status='INVALID';error='Missing employee name';}
     else if(!raw){status='BLANK';error='No arrival time';}
     else if(!time){status='INVALID';error='Invalid arrival time';}
-    else if(!shift){status='OUTSIDE';error='Outside shift windows';}
-    else if(!code){status='NO_ID';error='No employee ID; exact unique name match required';}
+    else if(!shift){status='OUTSIDE';error='Arrival is outside the Morning (06:00–09:30) and Evening (16:30–17:30) shift windows';}
     out.push({number:i+1,code,name,department,raw,time,shift:shift==='MORNING'?1:shift==='EVENING'?2:null,status,error});
   }
   return deduplicate(out);
 }
 export function deduplicate(out:ParsedRow[]):ParsedRow[] {
   const groups=new Map<string,ParsedRow[]>();
-  for(const r of out)if(r.status==='ELIGIBLE'&&r.shift){const key=r.code+':'+r.shift;groups.set(key,[...(groups.get(key)||[]),r])}
+  // Rows without a resolved identity cannot be safely deduplicated yet.
+  // The import mapping route assigns/matches employee codes before rerunning this.
+  for(const r of out)if(r.status==='ELIGIBLE'&&r.shift&&r.code){const key=r.code+':'+r.shift;groups.set(key,[...(groups.get(key)||[]),r])}
   for(const matches of groups.values())if(matches.length>1){
     if(matches.every(r=>r.time===matches[0].time)){
       for(const r of matches.slice(1)){r.status='DUPLICATE';r.error='Identical employee and shift row already included';}

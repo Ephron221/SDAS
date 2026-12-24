@@ -212,16 +212,17 @@ api.post('/imports/:id/map',permit('imports.manage'),route(async(req,res)=>{
   const byCode=new Map(employees.map(e=>[e.employee_code,e]));
   const byName=new Map<string,any[]>();
   for(const e of employees){const key=normalizeEmployeeName(e.full_name);byName.set(key,[...(byName.get(key)||[]),e]);}
-  for(const r of parsed)if(!r.code&&r.name){
+  for(const r of parsed)if(r.name&&(!r.code||r.code.startsWith('SDAS-ROW-'))){
+    const isRowNumber=r.code.startsWith('SDAS-ROW-');
     const matches=byName.get(normalizeEmployeeName(r.name))||[];
     if(matches.length===1){
       r.code=matches[0].employee_code;
-      if(r.status==='NO_ID'){r.status=matches[0].is_active?'ELIGIBLE':'INACTIVE';r.error=matches[0].is_active?null:'Employee is inactive';}
-    } else if(matches.length>1){r.status='AMBIGUOUS_NAME';r.error='Name matches multiple employee records';}
-    else {
-      r.code=generatedEmployeeCode(r.name);
-      if(r.status==='NO_ID'){r.status='ELIGIBLE';r.error=null;}
-    }
+      if(r.status==='ELIGIBLE'&&!matches[0].is_active){r.status='INACTIVE';r.error='Employee is inactive';}
+    } else if(matches.length>1){
+      // A valid arrival remains eligible even when the directory contains
+      // duplicate names. Use a stable source row identity when available.
+      r.code=isRowNumber?r.code:generatedEmployeeCode(`${r.name}:${r.number}`);
+    } else if(!isRowNumber)r.code=generatedEmployeeCode(r.name);
   }
   deduplicate(parsed);
   const existing=await rows<any>(pool,'SELECT employee_id,shift_id,arrival_time FROM attendance_records WHERE attendance_date=?',[record.attendance_date]);
