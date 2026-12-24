@@ -9,7 +9,8 @@
     "test": "npm test --prefix backend",
     "migrate": "npm run migrate --prefix database",
     "migrate:storage": "npm run migrate:storage --prefix database",
-    "backfill:imports": "npm run backfill:imports --prefix database"
+    "backfill:imports": "npm run backfill:imports --prefix database",
+    "compress:signatures": "npm run compress:signatures --prefix database"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

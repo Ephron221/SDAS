@@ -97,7 +97,7 @@ export function AdminShell(){
     <div className="admin-body"><header className="admin-top"><button className="icon-button mobile-menu" onClick={()=>setMenu(!menu)} aria-label="Toggle navigation"><Menu size={20}/></button><div className="crumb">Workspace <ChevronRight size={15}/> <strong>{current}</strong></div><div className="profile"><span className="avatar"><UserRound size={18}/></span><span><strong>{user.full_name}</strong><small>{user.role}</small></span><button className="icon-button" aria-label="Sign out" title="Sign out" onClick={async()=>{await post('/auth/logout');qc.clear();nav('/login')}}><LogOut size={18}/></button></div></header>
       <main className="admin-main"><Routes>
           <Route index element={guarded('dashboard.read',<Dashboard/>)}/><Route path="attendance" element={guarded('dashboard.read',<AttendancePage canManage={allowed('attendance.manage')} canViewSignature={allowed('dashboard.read')}/>)}/>
-        <Route path="imports" element={guarded('imports.manage',<ImportsPage/>)}/><Route path="employees" element={guarded('employees.manage',<EmployeesPage/>)}/>
+        <Route path="imports" element={allowed('imports.manage')?<ImportsPage/>:<Navigate to="/admin" replace/>}/><Route path="employees" element={guarded('employees.manage',<EmployeesPage/>)}/>
           <Route path="collection" element={guarded('collection.manage',<CollectionPage canConfirm={user.role_id===3}/> )}/><Route path="reports" element={guarded('reports.read',<ReportsPage/>)}/>
         <Route path="users" element={guarded('users.manage',<UsersPage/>)}/><Route path="audit" element={guarded('audit.read',<AuditPage/>)}/>
         <Route path="settings" element={guarded('settings.manage',<SettingsPage/>)}/><Route path="*" element={<Navigate to="/admin"/>}/>

@@ -11,7 +11,7 @@ let copied=0;
 for(const kind of ['uploads','signatures'] as const){
   let names:string[]=[];try{names=await readdir(join(storage,kind))}catch(e:any){if(e.code==='ENOENT')continue;throw e}
   for(const name of names){
-    if(!/^[a-f0-9-]{36}\.(png|xlsx|xls|csv)$/.test(name))throw new Error(`Unexpected stored file name in ${kind}`);
+    if(!/^[a-f0-9-]{36}\.(png|webp|xlsx|xls|csv)$/.test(name))throw new Error(`Unexpected stored file name in ${kind}`);
     const data=await readFile(join(storage,kind,name));
     const destination=`${kind}/${name}`;
     const uploaded=await put(destination,data,{access:'private',allowOverwrite:true});

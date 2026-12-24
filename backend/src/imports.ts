@@ -44,26 +44,30 @@ function value(v:ExcelJS.CellValue):string|number|Date {
   if(typeof v==='object'&&'richText' in v)return v.richText.map(x=>x.text).join('');
   return '';
 }
-function parseArrival(value:unknown):string|null {
+function parseArrival(value:unknown,windows:Window[]):string|null {
   const direct=parseTime(value);if(direct)return direct;
   if(typeof value!=='string')return null;
   const parts=value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
   if(parts.length<2)return null;
   const times=parts.map(parseTime);
-  return times.every(t=>t&&t===times[0])?times[0]:null;
+  if(times.some(t=>!t))return null;
+  const ordered=(times as string[]).sort();
+  // Terminal exports can contain several punches in one cell. Use the first
+  // punch inside a configured shift window as the arrival for that row.
+  return ordered.find(t=>classify(t,windows))??ordered[0];
 }
 export async function inspect(data:Buffer,ext:string) {
   const loaded=await workbook(data,ext);
   if(loaded.kind==='sheetjs') return loaded.book.SheetNames.map(name=>{
     const grid=XLSX.utils.sheet_to_json<any[]>(loaded.book.Sheets[name],{header:1,raw:true,defval:''});
-    const header=Math.max(0,grid.slice(0,15).findIndex(r=>r.some(v=>/^(employee\s*id|employee\s*code|name|arrival\s*time|21)$/i.test(String(v).trim()))));
+    const header=Math.max(0,grid.slice(0,100).findIndex(r=>r.some(v=>/^(employee\s*id|employee\s*code|staff\s*id|employee\s*name|full\s*name|name|arrival\s*time|time\s*in|arrival|21(?:\s*\(arrival\s*time\))?)$/i.test(String(v).trim()))));
     return {name,header,headers:(grid[header]||[]).map((v:any)=>String(v).trim()).slice(0,200)};
   });
   const book=loaded.book;
   return book.worksheets.map(sheet=>{
     let header=0;
     for(let i=1;i<=Math.min(15,sheet.rowCount);i++){
-      if((sheet.getRow(i).values as ExcelJS.CellValue[]).some(v=>/^(employee\s*id|employee\s*code|name|arrival\s*time|21)$/i.test(String(value(v)).trim()))){header=i-1;break;}
+      if((sheet.getRow(i).values as ExcelJS.CellValue[]).some(v=>/^(employee\s*id|employee\s*code|staff\s*id|employee\s*name|full\s*name|name|arrival\s*time|time\s*in|arrival|21(?:\s*\(arrival\s*time\))?)$/i.test(String(value(v)).trim()))){header=i-1;break;}
     }
     const row=sheet.getRow(header+1);
     const headers=Array.from({length:Math.min(row.cellCount,200)},(_,i)=>String(value(row.getCell(i+1).value)).trim());
@@ -72,13 +76,13 @@ export async function inspect(data:Buffer,ext:string) {
 }
 export function suggested(headers:string[]):Mapping {
   const find=(re:RegExp)=>headers.findIndex(h=>re.test(h.trim()));
-  return {code:find(/^(employee\s*(id|code)|staff\s*id|id)$/i),name:find(/^(name|full\s*name|employee\s*name)$/i),department:find(/^(department|dept)$/i),arrival:find(/^(21(?:\s*\(arrival\s*time\))?|arrival\s*time)$/i)};
+  return {code:find(/^(employee\s*(id|code)|staff\s*id)$/i),name:find(/^(name|full\s*name|employee\s*name)$/i),department:find(/^(department|dept)$/i),arrival:find(/^(21(?:\s*\(arrival\s*time\))?|arrival\s*time|time\s*in|arrival)$/i)};
 }
 export async function parseRows(data:Buffer,ext:string,sheetName:string,header:number,map:Mapping,windows:Window[]):Promise<ParsedRow[]> {
   const loaded=await workbook(data,ext);
   if(loaded.kind==='sheetjs') {
     const sheet=loaded.book.Sheets[sheetName];if(!sheet)throw new Error('Worksheet not found');
-    const grid=XLSX.utils.sheet_to_json<any[]>(sheet,{header:1,raw:true,defval:'',blankrows:false});
+    const grid=XLSX.utils.sheet_to_json<any[]>(sheet,{header:1,raw:true,defval:'',blankrows:true});
     return parseGrid(grid,header,map,windows);
   }
   const book=loaded.book, sheet=book.getWorksheet(sheetName);
@@ -97,13 +101,14 @@ function parseGrid(grid:any[][],header:number,map:Mapping,windows:Window[],base=
   if(grid.length-header-1>20000)throw new Error('Workbook exceeds 20,000 data rows');
   const n=grid[header]?.length||0;
   if([map.name,map.arrival].some(i=>i<0||i>=n)||map.code>=n)throw new Error('Map Name and Arrival Time, and Employee ID when the file includes it');
+  if(map.code>=0&&/^(no\.?|row|serial(?:\s*no\.?)?|sequence)$/i.test(String(grid[header]?.[map.code+base]??'').trim()))throw new Error('The selected Employee ID column is a row number. Leave Employee ID unmapped and match employees by name, or select the real staff ID column.');
   const out:ParsedRow[]=[];
   for(let i=header+1;i<grid.length;i++){
     const r=grid[i]||[],cell=(j:number)=>j<0?'':(Array.isArray(r)?r[j+base]:r[j+1])??'';
     const val=(j:number)=>String(cell(j)).trim().slice(0,255);
     const code=val(map.code),name=val(map.name),department=val(map.department),raw=val(map.arrival);
     if(!code&&!name&&!raw&&!department)continue;
-    const time=parseArrival(cell(map.arrival)),shift=time?classify(time,windows):null;
+    const time=parseArrival(cell(map.arrival),windows),shift=time?classify(time,windows):null;
     let status='ELIGIBLE',error:string|null=null;
     if(!name){status='INVALID';error='Missing employee name';}
     else if(!raw){status='BLANK';error='No arrival time';}

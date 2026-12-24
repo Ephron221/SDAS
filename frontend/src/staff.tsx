@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
 import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Activity, Archive, ArrowRight, CalendarDays, Check, ClipboardCheck, Clock3, Download, FileSpreadsheet, Filter, Pencil, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, Users, Milk, PenLine, RefreshCw } from 'lucide-react';
@@ -8,12 +8,15 @@ type Filters={date:string;end:string;shift:string;q:string;signature:string;coll
 const initial=():Filters=>({date:today(),end:'',shift:'',q:'',signature:'',collection:'',from:'',to:'',batch:''});
 const maxUploadMb=import.meta.env.DEV?10:4;
 function useFilters(){return useState<Filters>(initial)}
-function FilterBar({f,set,advanced=false}:{f:Filters;set:(f:Filters)=>void;advanced?:boolean}){
-  const [more,setMore]=useState(false);const change=(k:keyof Filters,v:string)=>set({...f,[k]:v});
+function FilterBar({f,set,advanced=false,searchable=false}:{f:Filters;set:(f:Filters)=>void;advanced?:boolean;searchable?:boolean}){
+  const [more,setMore]=useState(false),[searchText,setSearchText]=useState(f.q);const change=(k:keyof Filters,v:string)=>set({...f,[k]:v});
+  useEffect(()=>setSearchText(f.q),[f.q]);
+  useEffect(()=>{if(searchText===f.q)return;const timer=window.setTimeout(()=>change('q',searchText),250);return()=>window.clearTimeout(timer)},[searchText,f.q]);
   return <div className="filter-box"><div className="filter-row">
     <label>Date<input type="date" value={f.date} onChange={e=>change('date',e.target.value)}/></label>
     <label>Shift<Select label="Shift" value={f.shift} onChange={v=>change('shift',v)}><option value="">All shifts</option><option value="MORNING">Morning</option><option value="EVENING">Evening</option></Select></label>
-    {advanced&&<><label className="grow">Search<span className="input-icon"><Search size={17}/><input placeholder="Name, ID or department" value={f.q} onChange={e=>change('q',e.target.value)}/></span></label>
+    {(advanced||searchable)&&<label className="grow">Search<span className="input-icon"><Search size={17}/><input type="search" placeholder="Name, ID or department" value={searchText} onChange={e=>setSearchText(e.target.value)}/></span></label>}
+    {advanced&&<>
     <label>Signature<Select label="Signature status" value={f.signature} onChange={v=>change('signature',v)}><option value="">All statuses</option><option value="SIGNED">Signed</option><option value="PENDING">Pending</option><option value="VOIDED">Voided</option></Select></label>
     <button className="outline filter-toggle" onClick={()=>setMore(!more)}><Filter size={16}/> More</button></>}
   </div>{more&&<div className="filter-row extra">
@@ -99,6 +102,9 @@ function ManualRecord({close,done}:{close:()=>void;done:()=>void}){
 type Sheet={name:string;header:number;headers:string[];mapping:Record<string,number>};
 type UploadInfo={id:number;sheets:Sheet[];duplicate:boolean};
 type ImportDraft=UploadInfo&{fileName:string;sheet:string;header:number;mapping:Record<string,number>;preview?:any};
+function preferredSheet(sheets:Sheet[]):Sheet|undefined {
+  return sheets.find(s=>s.mapping?.name>=0&&s.mapping?.arrival>=0)??sheets[0];
+}
 export function ImportsPage(){
   const qc=useQueryClient(),history=useQuery({queryKey:['imports'],queryFn:()=>api<any[]>('/imports'),refetchInterval:import.meta.env.PROD?30000:false});
   const [date,setDate]=useState(today()),[files,setFiles]=useState<File[]>([]),[drafts,setDrafts]=useState<ImportDraft[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[detail,setDetail]=useState<any>(null),[edit,setEdit]=useState<any>(null),[purge,setPurge]=useState<any>(null),[message,setMessage]=useState('');
@@ -113,7 +119,7 @@ export function ImportsPage(){
     for(const file of files){
       const form=new FormData();form.append('file',file);form.append('date',date);
       try{const x=await api<UploadInfo>('/imports/preview',{method:'POST',body:form});
-        const sheets=Array.isArray(x?.sheets)?x.sheets:[],first=sheets[0];if(!first){failures.push(file.name+': no worksheet found');continue}
+        const sheets=Array.isArray(x?.sheets)?x.sheets:[],first=preferredSheet(sheets);if(!first){failures.push(file.name+': no worksheet found');continue}
         results.push({...x,sheets,fileName:file.name,sheet:first.name,header:first.header,mapping:first.mapping});
       }catch(err){failures.push(file.name+': '+(err as Error).message)}
     }
@@ -124,9 +130,10 @@ export function ImportsPage(){
     setError('');
     const invalid=drafts.filter(d=>{
       const headers=Array.isArray(d.sheets?.find(s=>s.name===d.sheet)?.headers)?d.sheets.find(s=>s.name===d.sheet)!.headers:[];
-      return !d.sheet||!Number.isInteger(d.header)||d.header<0||!Number.isInteger(d.mapping?.name)||!Number.isInteger(d.mapping?.arrival)||d.mapping.name<0||d.mapping.arrival<0||d.mapping.name>=headers.length||d.mapping.arrival>=headers.length;
+      const selectedCode=Number.isInteger(d.mapping?.code)&&d.mapping.code>=0?String(headers[d.mapping.code]||'').trim():'',looksLikeRowNumber=/^(no\.?|row|serial(?:\s*no\.?)?|sequence)$/i.test(selectedCode);
+      return !d.sheet||!Number.isInteger(d.header)||d.header<0||!Number.isInteger(d.mapping?.name)||!Number.isInteger(d.mapping?.arrival)||d.mapping.name<0||d.mapping.arrival<0||d.mapping.name>=headers.length||d.mapping.arrival>=headers.length||looksLikeRowNumber;
     });
-    if(invalid.length){setError('Before previewing, choose a worksheet and map both Name and Arrival time for: '+invalid.map(d=>d.fileName).join(', ')+'. Employee ID and Department can stay “Not mapped” if the workbook does not have those columns.');return}
+    if(invalid.length){setError('Before previewing, choose a worksheet and map Name and Arrival time for: '+invalid.map(d=>d.fileName).join(', ')+'. Employee ID and Department can stay “Not mapped” if absent. Do not map a No. or row number column as Employee ID.');return}
     setBusy(true);
     const results=await Promise.allSettled(drafts.map(d=>post('/imports/'+d.id+'/map',{sheet:d.sheet,header:d.header,mapping:d.mapping})));
     setDrafts(prev=>prev.map((d,i)=>results[i].status==='fulfilled'?{...d,preview:results[i].value}:d));
@@ -154,12 +161,12 @@ export function ImportsPage(){
           <Upload size={26}/><strong>{files.length?files.map(f=>f.name).join(', '):'Choose or drop workbooks'}</strong><small>Select multiple XLS, XLSX or CSV files · up to 20 files · {maxUploadMb} MB each</small><input multiple type="file" accept=".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={e=>setFiles(Array.from(e.target.files||[]))}/></label>
         <button className="primary" disabled={!files.length||busy}>{busy?'Uploading…':'Upload selected files'} <ArrowRight size={16}/></button></form></section>:
       <section className="panel"><div className="panel-heading"><div><div className="eyebrow">IMPORT REVIEW</div><h2>Review {drafts.length} workbooks</h2></div><Badge value="PREVIEW REQUIRED"/></div>
-        <Notice><strong>How to finish:</strong> For each workbook, select the worksheet and map <strong>Name</strong> and <strong>Arrival time</strong>. Then choose <strong>Preview every file</strong>. When all files show <strong>PREVIEWED</strong>, the <strong>Confirm all files</strong> button appears below the previews. Uploading or previewing alone does not add attendance. Employee ID and Department may stay “Not mapped” if absent. Repeated employee and shift rows with the same arrival time are kept once; conflicting arrival times stop confirmation.</Notice>
+        <Notice><strong>Required fields:</strong> Map <strong>Name</strong> and <strong>Arrival time</strong> for every file. Map <strong>Employee ID</strong> only when the column contains a real staff ID. A <strong>No.</strong> or row number is not an employee ID. Department is optional. After mapping, choose <strong>Preview every file</strong>. When all files show <strong>PREVIEWED</strong>, choose <strong>Confirm all files</strong> below to save attendance.</Notice>
         {drafts.map((d,index)=>{const current=d.sheets.find(s=>s.name===d.sheet);return <section className="preview-block" key={d.id}><div className="panel-heading"><h3>{d.fileName}</h3><Badge value={d.preview?'PREVIEWED':'UPLOADED'}/></div>
           {d.duplicate&&<Notice error>This file was previously confirmed for this date. Existing matching attendance records will be skipped.</Notice>}
           <div className="form-grid"><label>Worksheet<Select label={'Worksheet '+d.fileName} value={d.sheet} onChange={v=>selectSheet(index,v)}>{d.sheets.map(s=><option key={s.name}>{s.name}</option>)}</Select></label>
           <label>Header row<input type="number" min="1" max="101" value={d.header+1} onChange={e=>changeDraft(index,{header:Number(e.target.value)-1,preview:undefined})}/></label>
-          {(['code','name','department','arrival'] as const).map(k=><label key={k}>{{code:'Employee ID',name:'Name',department:'Department',arrival:'Arrival time (21)'}[k]}
+          {(['code','name','department','arrival'] as const).map(k=><label key={k}>{{code:'Employee ID (optional)',name:'Name (required)',department:'Department (optional)',arrival:'Arrival time (required)'}[k]}
             <Select label={k+' '+d.fileName} value={String(d.mapping[k]??-1)} onChange={v=>changeDraft(index,{mapping:{...d.mapping,[k]:Number(v)},preview:undefined})}><option value="-1">Not mapped</option>{current?.headers.map((h,i)=><option key={i} value={i}>{i+1}. {h||'Unnamed column'}</option>)}</Select></label>)}</div>
           {d.mapping.code<0&&<p>For a file without employee IDs, SDAS links only exact unique names already in the employee directory. Unmatched or duplicate names stay in the exceptions list.</p>}
           {d.preview&&<><div className="summary-chips">{Object.entries(d.preview.totals).map(([k,v])=><Badge key={k} value={k+' · '+v}/>)}</div>
@@ -181,7 +188,7 @@ export function ImportsPage(){
     {detail&&<Modal title={'Import #'+detail.batch.id} onClose={()=>setDetail(null)}><p>{detail.batch.original_filename} · {detail.batch.attendance_date}</p>
       <div className="summary-chips">{Object.entries(detail.batch.totals_json||{}).map(([k,v])=><Badge key={k} value={k+' · '+v}/>)}</div>
       <h3>Exceptions</h3>{Array.isArray(detail.exceptions)&&detail.exceptions.length?detail.exceptions.map((r:any)=><p key={r.id}>Row {r.source_row_number} · {r.source_name} · {r.error_message||r.validation_status}</p>):<p>No exceptions recorded.</p>}
-      <button className="outline" onClick={async()=>{const reason=window.prompt('Reason for reprocessing');if(!reason)return;try{const x=await post('/imports/'+detail.batch.id+'/reprocess',{reason}) as UploadInfo;const first=x.sheets[0];if(!first)throw new Error('No worksheet was found');setDrafts([{...x,fileName:detail.batch.original_filename,sheet:first.name,header:first.header,mapping:first.mapping}]);setDetail(null);void history.refetch();setMessage('Review the workbook mapping before continuing.')}catch(e){setError((e as Error).message)}}}><RefreshCw size={16}/> Reprocess</button>
+      <button className="outline" onClick={async()=>{const reason=window.prompt('Reason for reprocessing');if(!reason)return;try{const x=await post('/imports/'+detail.batch.id+'/reprocess',{reason}) as UploadInfo;const first=preferredSheet(x.sheets);if(!first)throw new Error('No worksheet was found');setDrafts([{...x,fileName:detail.batch.original_filename,sheet:first.name,header:first.header,mapping:first.mapping}]);setDetail(null);void history.refetch();setMessage('Review the workbook mapping before continuing.')}catch(e){setError((e as Error).message)}}}><RefreshCw size={16}/> Reprocess</button>
     </Modal>}
     {edit&&<ImportEditor item={edit} close={()=>setEdit(null)} done={()=>{setEdit(null);void history.refetch()}}/>}
     {purge&&<PurgeImport item={purge} close={()=>setPurge(null)} confirm={purgeImport} />}
@@ -210,8 +217,9 @@ function ImportEditor({item,close,done}:{item:any;close:()=>void;done:()=>void})
   </form></Modal>
 }
 export function EmployeesPage(){
-  const [q,setQ]=useState(''),[page,setPage]=useState(1),[edit,setEdit]=useState<any>(null);
-  const list=useQuery({queryKey:['employees',q,page],queryFn:()=>api<any[]>('/admin/employees?'+queryString({q,page:String(page)}))});
+  const [q,setQ]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[edit,setEdit]=useState<any>(null);
+  useEffect(()=>{const timer=window.setTimeout(()=>setSearch(q.trim()),250);return()=>window.clearTimeout(timer)},[q]);
+  const list=useQuery({queryKey:['employees',search,page],queryFn:()=>api<any[]>('/admin/employees?'+queryString({q:search,page:String(page)}))});
   const qc=useQueryClient();
   return <><Heading eyebrow="DIRECTORY" title="Employees" description="Manage employee identities and departments."><button className="primary" onClick={()=>setEdit({code:'',name:'',department:'',active:true})}><Plus size={17}/> Add employee</button></Heading>
     <div className="filter-box"><label className="input-icon"><Search size={18}/><input placeholder="Search employees" value={q} onChange={e=>{setQ(e.target.value);setPage(1)}}/></label></div>
@@ -238,7 +246,7 @@ export function CollectionPage({canConfirm=false}:{canConfirm?:boolean}){
     setSelected(null);void qc.invalidateQueries({queryKey:['collection']});
   }catch(e){setError((e as Error).message)}}
   return <><Heading eyebrow="DISTRIBUTION" title="Milk collection" description="Confirm handover for employees with an active signature."><ExportButtons f={{...f,signature:'SIGNED'}}/></Heading>
-    {error&&<Notice error>{error}</Notice>}<FilterBar f={f} set={set}/><section className="panel table-panel"><div className="panel-heading"><h2>Signed employees</h2><span className="muted">{q.data?.length||0} records</span></div>
+    {error&&<Notice error>{error}</Notice>}<FilterBar f={f} set={set} searchable/><section className="panel table-panel"><div className="panel-heading"><h2>Signed employees</h2><span className="muted">{q.data?.length||0} records</span></div>
       {q.isLoading?<Loading/>:q.isError?<QueryError error={q.error}/>:<AttendanceTable items={q.data||[]} onConfirmCollection={canConfirm?confirmHandover:undefined} confirmingCollection={confirming} showSignatureImages mobileCards onAction={!canConfirm?a=>{setSelected(a);setStatus(a.collection_status==='NOT_RECORDED'?'COLLECTED':a.collection_status);setNote('');setQuantity('');setError('')}:undefined}/>}</section>
     {selected&&<Modal title="Confirm milk collection" onClose={()=>setSelected(null)}><p><strong>{selected.name}</strong> · {selected.shift}</p>
       <label>Collection status<Select label="Collection status" value={status} onChange={setStatus}>{['COLLECTED','NOT_COLLECTED','EXCEPTION'].map(s=><option key={s}>{s}</option>)}</Select></label>
@@ -264,19 +272,24 @@ export function ReportsPage(){
 }
 export function UsersPage(){
   const q=useQuery({queryKey:['users'],queryFn:()=>api<any[]>('/admin/users')}),roles=useQuery({queryKey:['roles'],queryFn:()=>api<any[]>('/admin/roles')});
-  const [edit,setEdit]=useState<any>(null),[error,setError]=useState(''),qc=useQueryClient();
-  async function save(e:React.FormEvent){e.preventDefault();try{if(edit.id)await patch('/admin/users/'+edit.id,edit);else await post('/admin/users',edit);setEdit(null);void qc.invalidateQueries({queryKey:['users']})}catch(e){setError((e as Error).message)}}
+  const [edit,setEdit]=useState<any>(null),[error,setError]=useState(''),[resetTarget,setResetTarget]=useState<any>(null),[resetPassword,setResetPassword]=useState(''),[resetError,setResetError]=useState(''),[busy,setBusy]=useState(false),qc=useQueryClient();
+  const passwordPattern='(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{6,72}';
+  const passwordHelp='Use 6 to 72 characters with at least one uppercase letter, one lowercase letter, one number, and one special character.';
+  async function save(e:React.FormEvent){e.preventDefault();setError('');try{if(edit.id)await patch('/admin/users/'+edit.id,edit);else await post('/admin/users',edit);setEdit(null);void qc.invalidateQueries({queryKey:['users']})}catch(e){setError((e as Error).message)}}
+  async function deactivate(r:any){if(!window.confirm(`Deactivate ${r.full_name}? They will lose access, and their audit history will remain.`))return;setError('');try{await api('/admin/users/'+r.id,{method:'DELETE'});void qc.invalidateQueries({queryKey:['users']})}catch(e){setError((e as Error).message)}}
+  async function reset(e:React.FormEvent){e.preventDefault();if(!resetTarget)return;setBusy(true);setResetError('');try{await post('/admin/users/'+resetTarget.id+'/reset-password',{password:resetPassword});setResetTarget(null);setResetPassword('');void qc.invalidateQueries({queryKey:['users']})}catch(e){setResetError((e as Error).message)}finally{setBusy(false)}}
   return <><Heading eyebrow="ACCESS CONTROL" title="Users & roles" description="Manage staff accounts and their permissions."><button className="primary" onClick={()=>{setError('');setEdit({name:'',username:'',roleId:2,active:true,password:''})}}><Plus size={17}/> Add user</button></Heading>
-    <section className="panel table-panel">{q.isLoading?<Loading/>:q.isError?<QueryError error={q.error}/>:<div className="table-scroll"><table><thead><tr><th>User</th><th>Username</th><th>Role</th><th>Status</th><th/></tr></thead><tbody>
+    {error&&<Notice error>{error}</Notice>}<section className="panel table-panel">{q.isLoading?<Loading/>:q.isError?<QueryError error={q.error}/>:<div className="table-scroll"><table><thead><tr><th>User</th><th>Username</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>
       {q.data?.map(r=><tr key={r.id}><td><strong>{r.full_name}</strong></td><td>{r.username}</td><td>{r.role}</td><td><Badge value={r.is_active?'ACTIVE':'INACTIVE'}/></td>
-      <td><button className="outline" onClick={()=>{setError('');setEdit({id:r.id,name:r.full_name,username:r.username,roleId:r.role_id,active:!!r.is_active})}}>Edit</button></td></tr>)}</tbody></table></div>}</section>
+      <td><div className="actions row-actions"><button className="outline" onClick={()=>{setError('');setEdit({id:r.id,name:r.full_name,username:r.username,roleId:r.role_id,active:!!r.is_active})}}>View / Edit</button>{!!r.is_active&&<button className="outline danger-action" onClick={()=>void deactivate(r)}>Deactivate</button>}</div></td></tr>)}</tbody></table></div>}</section>
     {edit&&<Modal title={edit.id?'Edit user':'Add user'} onClose={()=>setEdit(null)}><form onSubmit={save}>
       {(['name','username'] as const).map(k=><label key={k}>{k==='name'?'Full name':'Username'}<input required value={edit[k]} onChange={e=>setEdit({...edit,[k]:e.target.value})}/></label>)}
       <label>Role<Select label="Role" value={String(edit.roleId)} onChange={v=>setEdit({...edit,roleId:Number(v)})}>{roles.data?.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</Select></label>
-      {!edit.id&&<label>Initial password<input required minLength={12} type="password" autoComplete="new-password" value={edit.password} onChange={e=>setEdit({...edit,password:e.target.value})}/></label>}
+      {!edit.id&&<label>Initial password<input required minLength={6} maxLength={72} pattern={passwordPattern} title={passwordHelp} type="password" autoComplete="new-password" value={edit.password} onChange={e=>setEdit({...edit,password:e.target.value})}/><small>{passwordHelp}</small></label>}
       <label className="check-label"><input type="checkbox" checked={edit.active} onChange={e=>setEdit({...edit,active:e.target.checked})}/> Active account</label>
       {error&&<Notice error>{error}</Notice>}<button className="primary">Save user</button></form>
-      {edit.id&&<button className="outline" onClick={async()=>{const password=window.prompt('Enter a new password (at least 12 characters)');if(!password)return;try{await post('/admin/users/'+edit.id+'/reset-password',{password});setEdit(null)}catch(e){setError((e as Error).message)}}}>Reset password</button>}</Modal>}</>
+      {edit.id&&<button className="outline" onClick={()=>{setResetTarget(edit);setResetPassword('');setResetError('')}}>Reset password</button>}</Modal>}
+    {resetTarget&&<Modal title={'Reset password for '+resetTarget.name} onClose={()=>setResetTarget(null)}><form onSubmit={reset}><label>New password<input required minLength={6} maxLength={72} pattern={passwordPattern} title={passwordHelp} type="password" autoComplete="new-password" value={resetPassword} onChange={e=>setResetPassword(e.target.value)}/><small>{passwordHelp}</small></label>{resetError&&<Notice error>{resetError}</Notice>}<button className="primary" disabled={busy}>{busy?'Saving…':'Save new password'}</button></form></Modal>}</>;
 }
 export function AuditPage(){
   const [page,setPage]=useState(1),[selected,setSelected]=useState<any>(null);

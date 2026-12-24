@@ -6,13 +6,15 @@
   "scripts": {
     "migrate": "tsx migrate.ts",
     "migrate:storage": "tsx migrate-storage.ts",
-    "backfill:imports": "tsx backfill-imports.ts"
+    "backfill:imports": "tsx backfill-imports.ts",
+    "compress:signatures": "tsx compress-signatures.ts"
   },
   "dependencies": {
     "@vercel/blob": "^3.0.0",
     "bcryptjs": "^3.0.2",
     "dotenv": "^16.4.7",
-    "mysql2": "^3.14.0"
+    "mysql2": "^3.14.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

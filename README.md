@@ -45,6 +45,14 @@ The command copies and verifies files while leaving the local originals in place
 
 The API uses credentialed CORS for configured frontend origins. `COOKIE_SAME_SITE` defaults to `none` in production. Use a secure HTTPS frontend and API. Browser support is most reliable when both projects use the same site, such as subdomains under one custom domain.
 
+New employee signatures are stored as high-quality WebP when the browser supports it, with PNG as a fallback. To convert existing PNG signatures and their retained signature-history images, deploy the updated backend first, set `BLOB_READ_WRITE_TOKEN` in the root `.env` to the connected private store, then run:
+
+```sh
+npm run compress:signatures
+```
+
+The backfill stores and verifies each smaller image before changing its database reference, then removes the prior Blob. If an image cannot be reduced, it keeps the original. The browser and backend must be deployed before running this command so WebP images are served with the correct content type.
+
 ### Frontend Vercel project
 
 - Root Directory: `frontend`

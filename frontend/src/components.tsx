@@ -19,12 +19,13 @@ export function Select({value,onChange,children,label}:{value:string;onChange:(v
   return <span className="select-wrap"><select aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>{children}</select><ChevronDown size={15}/></span>
 }
 type Point=[number,number];
-export function SignaturePad({onChange}:{onChange:(data:{png:string;points:Point[][];method:string}|null)=>void}){
+export type SignatureData={image:string;mime:'image/webp'|'image/png';points:Point[][];method:string};
+export function SignaturePad({onChange}:{onChange:(data:SignatureData|null)=>void}){
   const ref=useRef<HTMLCanvasElement>(null), strokes=useRef<Point[][]>([]), drawing=useRef(false), method=useRef('unknown');
   const [count,setCount]=useState(0);
   const redraw=()=>{
     const c=ref.current;if(!c)return;
-    const rect=c.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,3);
+    const rect=c.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2);
     c.width=Math.round(rect.width*dpr);c.height=Math.round(rect.height*dpr);
     const ctx=c.getContext('2d')!;ctx.scale(dpr,dpr);ctx.fillStyle='#ffffff';ctx.fillRect(0,0,rect.width,rect.height);
     ctx.strokeStyle='#000000';ctx.lineWidth=3;ctx.lineCap='round';ctx.lineJoin='round';
@@ -35,7 +36,9 @@ export function SignaturePad({onChange}:{onChange:(data:{png:string;points:Point
   const publish=()=>{
     const points=strokes.current;setCount(points.length);
     let length=0,n=0;for(const s of points){n+=s.length;for(let i=1;i<s.length;i++)length+=Math.hypot(s[i][0]-s[i-1][0],s[i][1]-s[i-1][1])}
-    onChange(n>=5&&length>=0.15?{png:ref.current!.toDataURL('image/png'),points,method:method.current}:null);
+    if(n<5||length<0.15){onChange(null);return}
+    const canvas=ref.current!,webp=canvas.toDataURL('image/webp',0.92),isWebp=webp.startsWith('data:image/webp;');
+    onChange({image:isWebp?webp:canvas.toDataURL('image/png'),mime:isWebp?'image/webp':'image/png',points,method:method.current});
   };
   return <><div className="signature-area"><canvas ref={ref} aria-label="Draw your signature here" onPointerDown={e=>{
     if(strokes.current.length>=500)return;e.currentTarget.setPointerCapture(e.pointerId);drawing.current=true;method.current=['mouse','touch','pen'].includes(e.pointerType)?e.pointerType:'unknown';strokes.current.push([point(e)]);

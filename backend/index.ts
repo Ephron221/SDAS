@@ -131,21 +131,27 @@ api.get('/public/employees/search',limiter(90,60000),route(async(req,res)=>{
   const q=String(req.query.q||'').trim().replace(/\s+/g,' ');
   const shift=shiftOf(req.query.shift);if(!shift||q.length<3||q.length>100) return ok(res,[]);
   const date=kigaliDate();
-  const list=await rows<any>(pool,`SELECT a.id,e.full_name name,e.department,a.arrival_time,s.code shift,sg.status signature_status FROM attendance_records a JOIN employees e ON e.id=a.employee_id JOIN shifts s ON s.id=a.shift_id LEFT JOIN signatures sg ON sg.attendance_id=a.id WHERE a.attendance_date=? AND s.code=? AND a.status='ELIGIBLE' AND e.is_active=1 AND LOWER(e.full_name) LIKE ? ESCAPE '!' LIMIT 20`,
-    [date,shift,'%'+q.toLowerCase().replace(/[!%_]/g,'!$&')+'%']);
+  const term=q.replace(/[!%_]/g,'!$&'),base=`SELECT a.id,e.full_name name,e.department,a.arrival_time,s.code shift,sg.status signature_status FROM attendance_records a JOIN employees e ON e.id=a.employee_id JOIN shifts s ON s.id=a.shift_id LEFT JOIN signatures sg ON sg.attendance_id=a.id WHERE a.attendance_date=? AND s.code=? AND a.status='ELIGIBLE' AND e.is_active=1 AND e.full_name LIKE ? ESCAPE '!' LIMIT 20`;
+  let list=await rows<any>(pool,base,[date,shift,term+'%']);
+  if(!list.length)list=await rows<any>(pool,base,[date,shift,'%'+term+'%']);
   ok(res,list.map(x=>({...x,ticket:ticket(Number(x.id),date,shift,Date.now()+10*60000)})));
 }));
 api.post('/public/attendance/:id/signature',limiter(30,60000),route(async(req,res)=>{
   const att=id(req.params.id);
-  const b=z.object({ticket:z.string().max(500),png:z.string().max(900000),points:z.array(z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]))).max(500),method:z.enum(['touch','mouse','pen','unknown']).default('unknown')}).parse(req.body);
+  const b=z.object({ticket:z.string().max(500),image:z.string().max(900000).optional(),mime:z.enum(['image/png','image/webp']).optional(),png:z.string().max(900000).optional(),points:z.array(z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]))).max(500),method:z.enum(['touch','mouse','pen','unknown']).default('unknown')}).parse(req.body);
   if(!verifyTicket(b.ticket,att)) return fail(403,'Search for your name again');
   let length=0,count=0;
   for(const stroke of b.points){count+=stroke.length;for(let i=1;i<stroke.length;i++)length+=Math.hypot(stroke[i][0]-stroke[i-1][0],stroke[i][1]-stroke[i-1][1]);}
   if(count>15000||count<5||length<0.15) return fail(400,'Please draw a complete signature');
-  if(!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(b.png)) return fail(400,'Invalid signature image');
-  const png=Buffer.from(b.png.split(',')[1],'base64');
-  if(png.length<30||png.length>650000||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||png.readUInt32BE(16)>4096||png.readUInt32BE(20)>4096) return fail(400,'Invalid signature image');
-  const key=await saveFile('signatures','png',png);
+  const dataUrl=b.image||b.png||'',mime=b.mime||(b.png?'image/png':undefined);
+  if(!mime)return fail(400,'Signature image format is missing');
+  const imagePrefix='data:'+mime+';base64,';
+  if(!dataUrl.startsWith(imagePrefix)||! /^[A-Za-z0-9+/=]+$/.test(dataUrl.slice(imagePrefix.length))) return fail(400,'Invalid signature image');
+  const image=Buffer.from(dataUrl.slice(imagePrefix.length),'base64');
+  const validPng=mime==='image/png'&&image.length>=30&&image.subarray(0,8).toString('hex')==='89504e470d0a1a0a'&&image.readUInt32BE(16)<=4096&&image.readUInt32BE(20)<=4096;
+  const validWebp=mime==='image/webp'&&image.length>=30&&image.subarray(0,4).toString('ascii')==='RIFF'&&image.subarray(8,12).toString('ascii')==='WEBP';
+  if(image.length>650000||(!validPng&&!validWebp)) return fail(400,'Invalid signature image');
+  const key=await saveFile('signatures',mime==='image/webp'?'webp':'png',image);
   await transaction(async c=>{
     const [a]=await rows<any>(c,`SELECT a.*,s.code FROM attendance_records a JOIN shifts s ON s.id=a.shift_id WHERE a.id=? FOR UPDATE`,[att]);
     if(!a||a.attendance_date!==kigaliDate()||a.status!=='ELIGIBLE') return fail(409,'Attendance is unavailable');
@@ -451,7 +457,7 @@ api.get('/admin/attendance/:id',permit('dashboard.read'),route(async(req,res)=>{
 api.get('/admin/attendance/:id/signature',(req:Req,res,next)=>req.user?.permissions.some(p=>['dashboard.read','reports.read','collection.manage'].includes(p))?next():res.status(403).json({success:false,message:'Permission required'}),route(async(req,res)=>{
   const [s]=await rows<any>(pool,'SELECT file_key FROM signatures WHERE attendance_id=?',[id(req.params.id)]);
   if(!s)return fail(404,'Signature not found');
-  try{res.type('png').set('Cache-Control','private, no-store').send(await readStored('signatures',s.file_key))}
+  try{res.type(s.file_key.endsWith('.webp')?'image/webp':'image/png').set('Cache-Control','private, no-store').send(await readStored('signatures',s.file_key))}
   catch(e:any){
     if(e?.code==='ENOENT')return fail(404,'The saved signature image is unavailable. The employee can sign again after an administrator allows it.');
     console.error('Signature image storage read failed',String(e?.code||e?.name||'StorageError'),String(e?.message||''));
@@ -491,9 +497,12 @@ api.post('/admin/attendance/:id/void-signature',permit('attendance.manage'),rout
   });notify();ok(res,null);
 }));
 api.get('/admin/employees',permit('employees.manage'),route(async(req,res)=>{
-  const q='%'+String(req.query.q||'').slice(0,100)+'%';
+  const term=String(req.query.q||'').trim().slice(0,100).replace(/[!%_]/g,'!$&');
   const page=Math.max(1,Math.floor(Number(req.query.page)||1));
-  const list=await rows(pool,'SELECT * FROM employees WHERE full_name LIKE ? OR employee_code LIKE ? OR department LIKE ? ORDER BY full_name LIMIT 100 OFFSET '+(Math.min(page,100000)-1)*100,[q,q,q]);
+  const offset=(Math.min(page,100000)-1)*100,prefix=term+'%';
+  const search=`SELECT * FROM employees WHERE full_name LIKE ? ESCAPE '!' OR employee_code LIKE ? ESCAPE '!' OR department LIKE ? ESCAPE '!' ORDER BY full_name LIMIT 100 OFFSET ${offset}`;
+  let list=await rows(pool,search,[prefix,prefix,prefix]);
+  if(!list.length&&term)list=await rows(pool,search,['%'+term+'%','%'+term+'%','%'+term+'%']);
   ok(res,list);
 }));
 const employeeSchema=z.object({code:z.string().trim().min(1).max(60),name:z.string().trim().min(1).max(180),department:z.string().trim().max(120).default(''),active:z.boolean().default(true)});
@@ -514,7 +523,8 @@ api.patch('/admin/employees/:id',permit('employees.manage'),route(async(req,res)
 }));
 api.get('/admin/users',permit('users.manage'),route(async(_req,res)=>ok(res,await rows(pool,'SELECT u.id,u.full_name,u.username,u.role_id,u.is_active,r.name role FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.id'))));
 api.get('/admin/roles',permit('users.manage'),route(async(_req,res)=>ok(res,await rows(pool,'SELECT * FROM roles ORDER BY id'))));
-const userSchema=z.object({name:z.string().trim().min(1).max(180),username:z.string().trim().min(3).max(100),roleId:z.number().int().min(1).max(4),active:z.boolean().default(true),password:z.string().min(12).max(72).optional()});
+const passwordSchema=z.string().min(6,'Password must be at least 6 characters').max(72,'Password must be at most 72 characters').regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/,'Password must include an uppercase letter, a lowercase letter, a number, and a special character');
+const userSchema=z.object({name:z.string().trim().min(1).max(180),username:z.string().trim().min(3).max(100),roleId:z.number().int().min(1).max(4),active:z.boolean().default(true),password:passwordSchema.optional()});
 api.post('/admin/users',permit('users.manage'),route(async(req,res)=>{
   const b=userSchema.parse(req.body);if(!b.password)return fail(400,'Password required');
   const password=await bcrypt.hash(b.password,12);
@@ -533,8 +543,18 @@ api.patch('/admin/users/:id',permit('users.manage'),route(async(req,res)=>{
     await audit(c,actor(req),'UPDATE','user',uid,null,old,{name:b.name,username:b.username,roleId:b.roleId,active:b.active});
   });ok(res,null);
 }));
+api.delete('/admin/users/:id',permit('users.manage'),route(async(req,res)=>{
+  const uid=id(req.params.id);if(uid===actor(req))return fail(400,'You cannot deactivate your own account');
+  await transaction(async c=>{
+    const [old]=await rows<any>(c,'SELECT id,full_name,username,role_id,is_active FROM users WHERE id=? FOR UPDATE',[uid]);if(!old)return fail(404,'User not found');
+    if(Number(old.role_id)===1&&old.is_active){const admins=await rows<any>(c,'SELECT id FROM users WHERE role_id=1 AND is_active=1 FOR UPDATE');if(admins.length<=1)return fail(409,'The last active administrator cannot be deactivated');}
+    await run(c,'UPDATE users SET is_active=0 WHERE id=?',[uid]);
+    await run(c,'DELETE FROM sessions WHERE user_id=?',[uid]);
+    await audit(c,actor(req),'DEACTIVATE','user',uid,'Admin deactivated account',old,{active:false});
+  });ok(res,null);
+}));
 api.post('/admin/users/:id/reset-password',permit('users.manage'),route(async(req,res)=>{
-  const uid=id(req.params.id), b=z.object({password:z.string().min(12).max(72)}).parse(req.body);
+  const uid=id(req.params.id), b=z.object({password:passwordSchema}).parse(req.body);
   const password=await bcrypt.hash(b.password,12);
   await transaction(async c=>{
     const r=await run(c,'UPDATE users SET password_hash=? WHERE id=?',[password,uid]);if(!r.affectedRows)return fail(404,'User not found');
